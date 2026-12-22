@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Atlas Desk — Walkthrough Demo (Pulkit Sobti · GoAified Assignment)</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2309090b'/%3E%3Cpath d='M16 7L24 23H8L16 7Z' fill='%23f8f8fa'/%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #08080a; --surface: #121216; --surface-2: #19191f;
+      --hairline: rgba(255,255,255,0.08); --hairline-strong: rgba(255,255,255,0.16);
+      --text: #f8f8fa; --text-2: #a1a1aa; --text-3: #71717a;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      min-height: 100vh; background: radial-gradient(900px 460px at 50% -10%, rgba(255,255,255,0.045), transparent 70%), var(--bg);
+      color: var(--text); font-family: 'Inter', -apple-system, sans-serif; -webkit-font-smoothing: antialiased;
+      display: flex; flex-direction: column; align-items: center; padding: 28px 20px 48px;
+    }
+    .shell { width: 100%; max-width: 1080px; display: flex; flex-direction: column; gap: 18px; }
+    .header {
+      display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px;
+      padding-bottom: 14px; border-bottom: 1px solid var(--hairline);
+    }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .logo {
+      width: 34px; height: 34px; border-radius: 9px; display: grid; place-items: center;
+      background: linear-gradient(180deg, #272730 0%, #121216 100%);
+      border: 1px solid var(--hairline-strong);
+    }
+    .title { font-size: 16px; font-weight: 600; letter-spacing: -0.02em; }
+    .sub { font-size: 12px; color: var(--text-2); margin-top: 2px; }
+    .actions { display: flex; gap: 8px; flex-wrap: wrap; }
+    .btn {
+      text-decoration: none; font-size: 12.5px; font-weight: 500;
+      padding: 8px 13px; border-radius: 8px; border: 1px solid var(--hairline);
+      background: var(--surface); color: var(--text-2); transition: all .15s;
+    }
+    .btn:hover { background: var(--surface-2); border-color: var(--hairline-strong); color: var(--text); }
+    .btn-primary { background: #fafafa; color: #09090b; border-color: transparent; font-weight: 600; }
+    .btn-primary:hover { background: #e4e4e7; color: #09090b; }
+
+    .player-card {
+      border-radius: 16px; overflow: hidden;
+      background: #000; border: 1px solid var(--hairline-strong);
+      box-shadow: 0 24px 64px rgba(0,0,0,0.65), inset 0 1px 0 rgba(255,255,255,0.1);
+    }
+    video { width: 100%; display: block; aspect-ratio: 1920 / 1020; background: #08080a; }
+
+    .chapters {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px;
+    }
+    .chap {
+      padding: 10px 12px; border-radius: 10px; cursor: pointer; text-align: left;
+      background: var(--surface); border: 1px solid var(--hairline);
+      font-family: 'Inter', sans-serif; transition: all .14s;
+      display: flex; flex-direction: column; gap: 3px;
+    }
+    .chap:hover { background: var(--surface-2); border-color: var(--hairline-strong); transform: translateY(-1px); }
+    .chap-time { font-family: 'JetBrains Mono', monospace; font-size: 10.5px; color: #34d399; }
+    .chap-name { font-size: 12px; font-weight: 600; color: var(--text); }
+
+    .meta-strip {
+      display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between;
+      padding: 12px 16px; border-radius: 12px; background: var(--surface); border: 1px solid var(--hairline);
+      font-size: 12px; color: var(--text-2);
+    }
+    .badges { display: flex; flex-wrap: wrap; gap: 7px; }
+    .badge {
+      font-family: 'JetBrains Mono', monospace; font-size: 10.5px;
+      padding: 3px 8px; border-radius: 6px; background: var(--surface-2);
+      border: 1px solid var(--hairline); color: var(--text-2);
+    }
+    .badge.ok { color: #34d399; border-color: rgba(16,185,129,0.28); }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <div class="header">
+      <div class="brand">
+        <div class="logo">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#f8f8fa" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/>
+          </svg>
+        </div>
+        <div>
+          <div class="title">Atlas Desk — Enterprise HR &amp; IT Helpdesk AI Agent</div>
+          <div class="sub">Walkthrough Demo by Pulkit Sobti · GoAified AI Agent Engineer Take-Home Assignment</div>
+        </div>
+      </div>
+      <div class="actions">
+        <a class="btn" href="https://pulkit-sobti.vercel.app" target="_blank">Portfolio</a>
+        <a class="btn btn-primary" href="https://github.com/pulkitsobti04-hash/goaified-helpdesk-agent" target="_blank">GitHub Repository →</a>
+      </div>
+    </div>
+
+    <div class="player-card">
+      <video id="demoVideo" controls playsinline preload="metadata">
+        <source src="./atlas-desk-demo.mp4" type="video/mp4" />
+      </video>
+    </div>
+
+    <div class="chapters">
+      <button class="chap" onclick="seek(0)"><span class="chap-time">0:00</span><span class="chap-name">Overview &amp; 3D UI</span></button>
+      <button class="chap" onclick="seek(15)"><span class="chap-time">0:15</span><span class="chap-name">Policy RAG + Citations</span></button>
+      <button class="chap" onclick="seek(29)"><span class="chap-time">0:29</span><span class="chap-name">Postgres MCP Read</span></button>
+      <button class="chap" onclick="seek(44)"><span class="chap-time">0:44</span><span class="chap-name">Bonus Create Ticket</span></button>
+      <button class="chap" onclick="seek(56)"><span class="chap-time">0:56</span><span class="chap-name">Prompt Injection Block</span></button>
+      <button class="chap" onclick="seek(69)"><span class="chap-time">1:09</span><span class="chap-name">KB &amp; Directory (PII)</span></button>
+      <button class="chap" onclick="seek(80)"><span class="chap-time">1:20</span><span class="chap-name">Live Voice Exchange</span></button>
+    </div>
+
+    <div class="meta-strip">
+      <div class="badges">
+        <span class="badge ok">12/12 Pytest Passed</span>
+        <span class="badge">LangGraph StateGraph</span>
+        <span class="badge">ChromaDB RAG</span>
+        <span class="badge">Postgres MCP (stdio JSON-RPC)</span>
+        <span class="badge">Voice STT + TTS Parity</span>
+      </div>
+      <span>Click any chapter above to jump directly to that feature.</span>
+    </div>
+  </div>
+  <script>
+    function seek(sec) {
+      const v = document.getElementById('demoVideo');
+      v.currentTime = sec;
+      v.play();
+    }
+  </script>
+</body>
+</html>
