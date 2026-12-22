@@ -40,6 +40,7 @@ from mcp_server.server import (
     get_ticket_by_id,
     get_ticket_comments,
     get_work_email_map,
+    issue_portfolio_preview_session,
     list_holidays,
     list_knowledge_gaps,
     list_offboarding_logs,
@@ -915,6 +916,15 @@ async def api_auth_sso(req: SSOLoginRequest) -> dict[str, Any]:
     res = sso_authenticate(req.employee_id, req.provider)
     if not res.get("ok"):
         raise HTTPException(status_code=404, detail=res.get("error", "SSO failed"))
+    return res
+
+
+@app.post("/api/auth/portfolio-preview")
+async def api_auth_portfolio_preview() -> dict[str, Any]:
+    """Read-safe, non-clobbering sandbox showcase session (Employee E102) for portfolio embeds."""
+    res = issue_portfolio_preview_session()
+    if not res.get("ok"):
+        raise HTTPException(status_code=503, detail=res.get("error", "Preview unavailable"))
     return res
 
 

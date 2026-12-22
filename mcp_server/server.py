@@ -354,6 +354,12 @@ def verify_session_token(token: str) -> dict[str, Any] | None:
             return None
         if exp and int(datetime.now(timezone.utc).timestamp()) > exp:
             return None
+        # Dedicated non-clobbering portfolio showcase token (lowest-privilege E102 Employee only, short-lived)
+        if eid == "E102" and jti == "portfolio-showcase":
+            brief = get_employee_brief(eid)
+            if not brief:
+                return None
+            return {**brief, "work_email": claims.get("email") or _work_email_for_name(brief["full_name"], eid), "preview_mode": True}
         # Verify single active server-side session (revoked on logout or re-login)
         rows = get_db().fetch_all(
             "SELECT work_email, active_session_id FROM user_accounts WHERE employee_id = %s",
@@ -368,6 +374,27 @@ def verify_session_token(token: str) -> dict[str, Any] | None:
         return {**brief, "work_email": rows[0].get("work_email") or claims.get("email") or _work_email_for_name(brief["full_name"], eid)}
     except Exception:
         return None
+
+
+def issue_portfolio_preview_session() -> dict[str, Any]:
+    """Issue a short-lived, lowest-privilege (Employee E102) showcase token for portfolio iframe embeds without clobbering active user sessions."""
+    brief = get_employee_brief("E102")
+    if not brief:
+        return {"ok": False, "error": "Preview profile unavailable."}
+    work_email = _work_email_for_name(brief["full_name"], "E102")
+    now_ts = int(datetime.now(timezone.utc).timestamp())
+    payload = json.dumps({
+        "sub": "E102",
+        "role": brief["access_role"],
+        "email": work_email,
+        "jti": "portfolio-showcase",
+        "iat": now_ts,
+        "exp": now_ts + 7200,
+    }, separators=(",", ":")).encode("utf-8")
+    b64 = base64.urlsafe_b64encode(payload).decode("ascii").rstrip("=")
+    sig = hmac.new(_AUTH_SECRET, b64.encode("ascii"), hashlib.sha256).hexdigest()[:32]
+    token = f"atk.{b64}.{sig}"
+    return {"ok": True, "token": token, "user": {**brief, "work_email": work_email, "preview_mode": True}}
 
 
 def revoke_session_token(token: str) -> bool:

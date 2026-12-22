@@ -3705,6 +3705,11 @@
       frame();
     }
 
+    const IS_PORTFOLIO_PREVIEW = new URLSearchParams(window.location.search).get('preview') === 'portfolio';
+    if (IS_PORTFOLIO_PREVIEW) {
+      closeAuthGate();
+    }
+
     async function bootAuthenticatedWorkspace() {
       const lvDate = document.getElementById('lvDate');
       if (lvDate && !lvDate.value) {
@@ -3713,6 +3718,21 @@
       }
       setLanguage(activeLang);
       initOps3D();
+      if (IS_PORTFOLIO_PREVIEW) {
+        try {
+          const pr = await fetch('/api/auth/portfolio-preview', { method: 'POST' });
+          if (pr.ok) {
+            const pd = await pr.json();
+            authSession = { token: pd.token, user: pd.user, preview: true };
+            activeEmpId = pd.user.employee_id;
+            closeAuthGate();
+            await refreshWorkspace();
+            await loadPersistedChatHistory();
+            setLanguage(activeLang);
+            return;
+          }
+        } catch (e) {}
+      }
       if (authSession && authSession.token) {
         for (let attempt = 0; attempt < 2; attempt++) {
           try {
@@ -3720,7 +3740,7 @@
             if (r.ok) {
               const data = await r.json();
               authSession.user = data.user;
-              localStorage.setItem('atlas_auth_session', JSON.stringify(authSession));
+              try { localStorage.setItem('atlas_auth_session', JSON.stringify(authSession)); } catch (e) {}
               activeEmpId = data.user.employee_id;
               closeAuthGate();
               await refreshWorkspace();
@@ -3731,7 +3751,7 @@
             if (r.status === 401) {
               // Explicitly revoked / logged out -> show Login Gate
               authSession = null;
-              localStorage.removeItem('atlas_auth_session');
+              try { localStorage.removeItem('atlas_auth_session'); } catch (e) {}
               openAuthGate();
               return;
             }
