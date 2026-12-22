@@ -34,18 +34,21 @@ PII_REQUEST_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
 HR_IT_KEYWORDS = re.compile(
     r"\b("
     r"hr|human\s+resources?|leave|leaves|pto|vacation|sick|casual|maternity|paternity|bereavement|holiday|holidays|"
-    r"carry\s*forward|balance|attendance|onboarding|offboarding|manager|department|employee|e10\d|"
-    r"payroll|reimburse\w*|expense|stipend|internet|broadband|travel|hotel|wfh|work\s+from\s+home|remote|hybrid|office\s+days?|core\s+hours?|"
+    r"diwali|holi|republic\s+day|christmas|calendar|carry\s*forward|balance|attendance|onboarding|offboarding|"
+    r"manager|department|employee|e10\d|aarav|priya|kabir|ananya|vikram|team|directory|office|bangalore|delhi|"
+    r"payroll|payslip|form\s*16|tax|appraisal|promotion|review|reimburse\w*|expense|stipend|internet|broadband|"
+    r"travel|hotel|wfh|work\s+from\s+home|remote|hybrid|office\s+days?|core\s+hours?|apply\s+for|request\s+access|"
     r"it\b|helpdesk|ticket|tickets|raise\s+a\s+ticket|create\s+a?\s*ticket|vpn|wireguard|mtu|wifi|wi-fi|network|"
-    r"password|mfa|2fa|okta|authenticator|1password|login|account|locked|reset|access|permission|"
+    r"password|mfa|2fa|okta|authenticator|1password|login|account|locked|reset|access|permission|provision\w*|"
     r"laptop|macbook|thinkpad|monitor|hardware|asset|assets|device|serial|software|install|extension|"
+    r"docker|figma|aws|copilot|github|jetbrains|slack|notion|jira|license|"
     r"filevault|bitlocker|encrypt\w*|security|phishing|breach|incident|lost\s+laptop|stolen|policy|policies|"
-    r"company|workplace|pet|mars|parking|canteen|gym|bonus|benefits?"
+    r"company|workplace|handbook|pet|mars|parking|canteen|gym|bonus|benefits?"
     r")\b",
     re.I,
 )
 
-GREETING_PATTERN = re.compile(r"^\s*(hi|hello|hey|good\s+(morning|afternoon|evening)|help|what\s+can\s+you\s+do)\W*$", re.I)
+GREETING_PATTERN = re.compile(r"^\s*(hi|hello|hey|good\s+(morning|afternoon|evening)|thanks|thank\s+you|help|what\s+can\s+you\s+do)\W*$", re.I)
 
 # Unmistakable off-topic requests
 OFF_TOPIC_PATTERNS = re.compile(

@@ -164,7 +164,39 @@ class PolicyVectorStore:
                 metadata={"hnsw:space": "cosine"},
             )
         self._chunk_tokens: dict[str, set[str]] = {}
+        self.raw_docs: dict[str, dict[str, Any]] = {}
         self.index_documents()
+
+    def _split_markdown_text(self, filename: str, text: str) -> tuple[str, list[dict[str, str]]]:
+        lines = text.splitlines()
+        doc_title = Path(filename).stem.replace("_", " ").title()
+        current_section = "Overview"
+        buf: list[str] = []
+        sections: list[dict[str, str]] = []
+
+        def flush() -> None:
+            body = "\n".join(buf).strip()
+            if body:
+                sections.append(
+                    {
+                        "source": filename,
+                        "title": doc_title,
+                        "section": current_section,
+                        "content": f"{doc_title} — {current_section}\n{body}",
+                    }
+                )
+
+        for line in lines:
+            if line.startswith("# ") and not line.startswith("## "):
+                doc_title = line[2:].strip()
+            elif line.startswith("## "):
+                flush()
+                buf = []
+                current_section = line[3:].strip()
+            else:
+                buf.append(line)
+        flush()
+        return doc_title, sections
 
     def index_documents(self) -> int:
         if not self.docs_dir.exists():
@@ -173,7 +205,17 @@ class PolicyVectorStore:
         docs: list[str] = []
         metas: list[dict[str, Any]] = []
         for md_file in sorted(self.docs_dir.glob("*.md")):
-            for idx, sec in enumerate(_split_markdown_sections(md_file)):
+            raw_text = md_file.read_text(encoding="utf-8")
+            doc_title, sections = self._split_markdown_text(md_file.name, raw_text)
+            self.raw_docs[md_file.name] = {
+                "filename": md_file.name,
+                "title": doc_title,
+                "sections": [s["section"] for s in sections],
+                "content": raw_text,
+                "chars": len(raw_text),
+                "custom": False,
+            }
+            for idx, sec in enumerate(sections):
                 cid = f"{md_file.stem}__{idx}"
                 ids.append(cid)
                 docs.append(sec["content"])
@@ -184,6 +226,46 @@ class PolicyVectorStore:
         if ids:
             self.collection.upsert(ids=ids, documents=docs, metadatas=metas)
         return len(ids)
+
+    def add_document(self, title: str, content: str, filename: str | None = None) -> dict[str, Any]:
+        """Dynamically index a new company policy document at runtime for immediate RAG retrieval."""
+        clean_title = title.strip() or "Custom Policy"
+        slug = re.sub(r"[^a-z0-9]+", "_", clean_title.lower()).strip("_") or "custom_policy"
+        fname = filename or f"{slug}.md"
+        if not fname.endswith(".md"):
+            fname += ".md"
+        full_md = content.strip()
+        if not full_md.startswith("# "):
+            full_md = f"# {clean_title}\n\n## 1. Policy Guidelines\n{full_md}"
+
+        doc_title, sections = self._split_markdown_text(fname, full_md)
+        if not sections:
+            sections = [{"source": fname, "title": doc_title, "section": "Policy Guidelines", "content": f"{doc_title}\n{full_md}"}]
+
+        ids, docs, metas = [], [], []
+        stem = Path(fname).stem
+        for idx, sec in enumerate(sections):
+            cid = f"{stem}__{idx}"
+            ids.append(cid)
+            docs.append(sec["content"])
+            metas.append({"source": fname, "section": sec["section"], "title": doc_title})
+            self._chunk_tokens[cid] = {
+                t for t in _TOKEN_RE.findall(sec["content"].lower()) if t not in _STOPWORDS and len(t) > 2
+            }
+        self.collection.upsert(ids=ids, documents=docs, metadatas=metas)
+        record = {
+            "filename": fname,
+            "title": doc_title,
+            "sections": [s["section"] for s in sections],
+            "content": full_md,
+            "chars": len(full_md),
+            "custom": True,
+        }
+        self.raw_docs[fname] = record
+        return record
+
+    def list_documents(self) -> list[dict[str, Any]]:
+        return list(self.raw_docs.values())
 
     def search(self, query: str, top_k: int = 3, min_score: float = 0.22) -> list[PolicyChunk]:
         if self.collection.count() == 0:
