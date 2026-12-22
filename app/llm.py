@@ -168,7 +168,6 @@ def _call_gemini(
     prompt: str,
     history: list[dict[str, str]] | None = None,
 ) -> str:
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
     contents = []
     for h in (history or [])[-6:]:
         role = "model" if h.get("role") in {"bot", "assistant"} else "user"
@@ -180,13 +179,23 @@ def _call_gemini(
         {
             "system_instruction": {"parts": [{"text": SYSTEM_PROMPT}]},
             "contents": contents,
-            "generationConfig": {"temperature": 0.2, "maxOutputTokens": 600},
+            "generationConfig": {"temperature": 0.2, "maxOutputTokens": 650},
         }
     ).encode("utf-8")
-    req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=20) as resp:
-        data = json.loads(resp.read().decode("utf-8"))
-    return data["candidates"][0]["content"]["parts"][0]["text"].strip()
+
+    candidates = [model] + [m for m in ("gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-flash-latest") if m != model]
+    last_err: Exception | None = None
+    for cand in candidates:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{cand}:generateContent?key={api_key}"
+        try:
+            req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            return data["candidates"][0]["content"]["parts"][0]["text"].strip()
+        except Exception as exc:
+            last_err = exc
+            continue
+    raise last_err or RuntimeError("Gemini call failed")
 
 
 def _format_clean_policy_block(query: str, block: str) -> str:

@@ -34,7 +34,7 @@ class Settings:
     groq_api_key: str = os.getenv("GROQ_API_KEY", "")
     openai_model: str = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
     anthropic_model: str = os.getenv("ANTHROPIC_MODEL", "claude-3-5-sonnet-latest")
-    gemini_model: str = os.getenv("GEMINI_MODEL", "gemini-2.0-flash")
+    gemini_model: str = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
     groq_model: str = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
     use_mcp_stdio: bool = os.getenv("USE_MCP_STDIO", "false" if _ON_VERCEL else "true").lower() == "true"
 
