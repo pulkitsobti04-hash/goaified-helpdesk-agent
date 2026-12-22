@@ -16,7 +16,18 @@ from typing import Any
 try:
     from mcp.server.mcpserver import MCPServer as _MCPServer
 except ImportError:
-    from mcp.server.fastmcp import FastMCP as _MCPServer  # type: ignore[no-redef]
+    try:
+        from mcp.server.fastmcp import FastMCP as _MCPServer  # type: ignore[no-redef]
+    except ImportError:
+        class _MCPServer:  # type: ignore[no-redef]
+            def __init__(self, _name: str) -> None:
+                pass
+
+            def tool(self):
+                return lambda fn: fn
+
+            def run(self) -> None:
+                pass
 
 mcp = _MCPServer("hr-it-postgres-mcp")
 
@@ -49,7 +60,7 @@ class HelpdeskDatabase:
         self.database_url = os.getenv("DATABASE_URL", "").strip()
         self.sqlite_path = os.getenv(
             "SQLITE_PATH",
-            str(Path(__file__).resolve().parent.parent / "data" / "helpdesk.db"),
+            "/tmp/helpdesk.db" if os.getenv("VERCEL") else str(Path(__file__).resolve().parent.parent / "data" / "helpdesk.db"),
         )
         self.backend = "sqlite"
         if self.database_url.startswith("postgres"):

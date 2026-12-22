@@ -4,6 +4,7 @@ Production-oriented **HR & IT Helpdesk AI Agent** built with **LangGraph**, **Ch
 
 Built by **Pulkit Sobti** ([Portfolio](https://pulkit-sobti.vercel.app) · [GitHub](https://github.com/pulkitsobti04-hash)) for the **GoAified AI Agent Engineer Internship** take-home assignment.
 
+> **Live App (Vercel):** [https://atlas-desk-ai.vercel.app](https://atlas-desk-ai.vercel.app)  
 > **Walkthrough Video Demo (1m 52s · Includes Live Voice Exchange):** [Watch Interactive Demo Player →](https://pulkitsobti04-hash.github.io/goaified-helpdesk-agent/)
 
 ---

@@ -9,8 +9,48 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import chromadb
-from chromadb.api.types import Documents, EmbeddingFunction, Embeddings
+try:
+    import chromadb
+    from chromadb.api.types import Documents, EmbeddingFunction, Embeddings
+except ImportError:  # Lightweight serverless fallback (e.g. Vercel Python runtime)
+    chromadb = None  # type: ignore[assignment]
+    Documents = list[str]  # type: ignore[misc,assignment]
+    Embeddings = list[list[float]]  # type: ignore[misc,assignment]
+
+    class EmbeddingFunction:  # type: ignore[no-redef]
+        def __class_getitem__(cls, _item: Any) -> type:
+            return cls
+
+
+class _InMemoryCosineCollection:
+    """Zero-dependency cosine vector collection matching ChromaDB's query/upsert API."""
+
+    def __init__(self, embedder: DeterministicHashEmbedding) -> None:
+        self._embedder = embedder
+        self._items: dict[str, tuple[str, dict[str, Any], list[float]]] = {}
+
+    def count(self) -> int:
+        return len(self._items)
+
+    def upsert(self, ids: list[str], documents: list[str], metadatas: list[dict[str, Any]]) -> None:
+        vecs = self._embedder(documents)
+        for cid, doc, meta, vec in zip(ids, documents, metadatas, vecs):
+            self._items[cid] = (doc, meta, vec)
+
+    def query(self, query_texts: list[str], n_results: int = 3) -> dict[str, Any]:
+        q_vec = self._embedder(query_texts)[0]
+        scored = []
+        for cid, (doc, meta, vec) in self._items.items():
+            cos = sum(a * b for a, b in zip(q_vec, vec))
+            scored.append((1.0 - cos, cid, doc, meta))
+        scored.sort(key=lambda x: x[0])
+        top = scored[:n_results]
+        return {
+            "ids": [[x[1] for x in top]],
+            "documents": [[x[2] for x in top]],
+            "metadatas": [[x[3] for x in top]],
+            "distances": [[x[0] for x in top]],
+        }
 
 
 @dataclass
@@ -109,16 +149,20 @@ class PolicyVectorStore:
     def __init__(self, docs_dir: str | Path, persist_dir: str | Path | None = None, ephemeral: bool = False) -> None:
         self.docs_dir = Path(docs_dir)
         self.embedder = DeterministicHashEmbedding(dim=384)
-        if ephemeral or persist_dir is None:
-            self.client = chromadb.EphemeralClient()
+        if chromadb is None:
+            self.client = None
+            self.collection = _InMemoryCosineCollection(self.embedder)
         else:
-            Path(persist_dir).mkdir(parents=True, exist_ok=True)
-            self.client = chromadb.PersistentClient(path=str(persist_dir))
-        self.collection = self.client.get_or_create_collection(
-            name=self.COLLECTION_NAME,
-            embedding_function=self.embedder,
-            metadata={"hnsw:space": "cosine"},
-        )
+            if ephemeral or persist_dir is None:
+                self.client = chromadb.EphemeralClient()
+            else:
+                Path(persist_dir).mkdir(parents=True, exist_ok=True)
+                self.client = chromadb.PersistentClient(path=str(persist_dir))
+            self.collection = self.client.get_or_create_collection(
+                name=self.COLLECTION_NAME,
+                embedding_function=self.embedder,
+                metadata={"hnsw:space": "cosine"},
+            )
         self._chunk_tokens: dict[str, set[str]] = {}
         self.index_documents()
 

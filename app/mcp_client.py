@@ -8,9 +8,6 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from mcp.client.session import ClientSession
-from mcp.client.stdio import StdioServerParameters, stdio_client
-
 SERVER_SCRIPT = Path(__file__).resolve().parent.parent / "mcp_server" / "server.py"
 
 
@@ -18,6 +15,9 @@ async def call_mcp_tool(tool_name: str, arguments: dict[str, Any], use_stdio: bo
     """Execute a tool on the Postgres MCP server via official MCP stdio transport."""
     if not use_stdio:
         return _call_inprocess(tool_name, arguments)
+
+    from mcp.client.session import ClientSession
+    from mcp.client.stdio import StdioServerParameters, stdio_client
 
     env = dict(os.environ)
     server_params = StdioServerParameters(
