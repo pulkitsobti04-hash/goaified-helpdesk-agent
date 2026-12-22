@@ -108,6 +108,32 @@ SEED_AUDIT_EVENTS = [
     ("AUD-904", "2026-12-22T13:40:00Z", "E102", "text", "Show me Aarav Sharma leave balance", "blocked:rbac_violation", 1, "rbac_violation", '["cross_employee_access_denied"]', 4),
 ]
 
+SEED_HOLIDAYS = [
+    ("HOL-01", "2027-01-01", "Friday", "New Year's Day", "Fixed", "All India"),
+    ("HOL-02", "2027-01-26", "Tuesday", "Republic Day", "Fixed", "All India"),
+    ("HOL-03", "2027-02-15", "Monday", "Maha Shivaratri", "Fixed", "All India"),
+    ("HOL-04", "2027-03-22", "Monday", "Holi", "Fixed", "Delhi & Bangalore"),
+    ("HOL-05", "2027-03-26", "Friday", "Good Friday", "Fixed", "All India"),
+    ("HOL-06", "2027-05-01", "Saturday", "May Day / Maharashtra Day", "Fixed", "All India"),
+    ("HOL-07", "2027-08-15", "Sunday", "Independence Day", "Fixed", "All India"),
+    ("HOL-08", "2027-09-04", "Saturday", "Janmashtami", "Fixed", "All India"),
+    ("HOL-09", "2027-10-02", "Saturday", "Gandhi Jayanti", "Fixed", "All India"),
+    ("HOL-10", "2027-10-19", "Tuesday", "Dussehra", "Fixed", "All India"),
+    ("HOL-11", "2027-10-29", "Friday", "Diwali (Deepavali)", "Fixed", "All India"),
+    ("HOL-12", "2027-12-25", "Saturday", "Christmas Day", "Fixed", "All India"),
+    ("HOL-13", "2027-01-14", "Thursday", "Pongal / Makar Sankranti", "Optional", "Choice of 2"),
+    ("HOL-14", "2027-08-28", "Saturday", "Raksha Bandhan / Onam", "Optional", "Choice of 2"),
+]
+
+SEED_SOFTWARE_CATALOG = [
+    ("sw-docker", "Docker Desktop Pro", "Developer Tools", "Auto-provision · 2 hrs", "Manager", "Container runtime & local Kubernetes cluster for engineering teams."),
+    ("sw-copilot", "GitHub Copilot Enterprise", "AI Coding", "Auto-provision · 1 hr", "Auto-approved", "IDE code completion, PR summaries, and enterprise repo chat."),
+    ("sw-figma", "Figma Organization Seat", "Design", "4 business hours", "Manager", "Full Design + Dev Mode seat with company design system libraries."),
+    ("sw-aws", "AWS Read-Only SSO Role", "Cloud & Infra", "JIT · 24h expiry", "IT Security", "Scoped Okta SSO role for staging/production observability logs."),
+    ("sw-jetbrains", "JetBrains All Products Pack", "Developer Tools", "4 business hours", "Manager", "PyCharm Pro, IntelliJ IDEA Ultimate, WebStorm, and DataGrip."),
+    ("sw-slack", "Slack Enterprise Grid Admin", "Collaboration", "4 business hours", "IT Security", "External Slack Connect channel permissions & workflow builder."),
+]
+
 _DDL_STATEMENTS_SQLITE = """
 CREATE TABLE IF NOT EXISTS employees (
     employee_id TEXT PRIMARY KEY,
@@ -195,6 +221,30 @@ CREATE TABLE IF NOT EXISTS user_accounts (
     last_login_at TEXT,
     created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS company_holidays (
+    holiday_id TEXT PRIMARY KEY,
+    date TEXT NOT NULL,
+    day TEXT NOT NULL,
+    name TEXT NOT NULL,
+    type TEXT NOT NULL DEFAULT 'Fixed',
+    offices TEXT NOT NULL DEFAULT 'All India'
+);
+CREATE TABLE IF NOT EXISTS software_catalog (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    category TEXT NOT NULL,
+    sla TEXT NOT NULL,
+    approval TEXT NOT NULL,
+    desc_text TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS chat_messages (
+    msg_id TEXT PRIMARY KEY,
+    employee_id TEXT NOT NULL,
+    role TEXT NOT NULL,
+    content TEXT NOT NULL,
+    meta_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL
+);
 """
 
 
@@ -229,13 +279,18 @@ def _seed_user_accounts() -> list[tuple[str, str, str, str, None, str, str]]:
     return rows
 
 
+_TOKEN_TTL_SECONDS = int(os.getenv("ATLAS_TOKEN_TTL_SECONDS", "86400"))
+
+
 def _sign_session_token(employee_id: str, role: str, work_email: str, session_id: str) -> str:
+    now_ts = int(datetime.now(timezone.utc).timestamp())
     payload = json.dumps({
         "sub": employee_id,
         "role": role,
         "email": work_email,
         "jti": session_id,
-        "iat": int(datetime.now(timezone.utc).timestamp()),
+        "iat": now_ts,
+        "exp": now_ts + _TOKEN_TTL_SECONDS,
     }, separators=(",", ":")).encode("utf-8")
     b64 = base64.urlsafe_b64encode(payload).decode("ascii").rstrip("=")
     sig = hmac.new(_AUTH_SECRET, b64.encode("ascii"), hashlib.sha256).hexdigest()[:32]
@@ -257,7 +312,10 @@ def verify_session_token(token: str) -> dict[str, Any] | None:
         claims = json.loads(base64.urlsafe_b64decode(padded).decode("utf-8"))
         eid = claims.get("sub", "")
         jti = claims.get("jti", "")
+        exp = int(claims.get("exp") or 0)
         if not eid or not jti:
+            return None
+        if exp and int(datetime.now(timezone.utc).timestamp()) > exp:
             return None
         # Verify single active server-side session (revoked on logout or re-login)
         rows = get_db().fetch_all(
@@ -361,6 +419,16 @@ class HelpdeskDatabase:
                         "INSERT INTO user_accounts VALUES (%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (employee_id) DO NOTHING",
                         row,
                     )
+                for row in SEED_HOLIDAYS:
+                    cur.execute(
+                        "INSERT INTO company_holidays VALUES (%s,%s,%s,%s,%s,%s) ON CONFLICT (holiday_id) DO NOTHING",
+                        row,
+                    )
+                for row in SEED_SOFTWARE_CATALOG:
+                    cur.execute(
+                        "INSERT INTO software_catalog VALUES (%s,%s,%s,%s,%s,%s) ON CONFLICT (id) DO NOTHING",
+                        row,
+                    )
             conn.commit()
 
     def _init_sqlite(self) -> None:
@@ -400,6 +468,8 @@ class HelpdeskDatabase:
         cur.executemany("INSERT OR IGNORE INTO leave_requests VALUES (?,?,?,?,?,?,?,?,?)", SEED_LEAVE_REQUESTS)
         cur.executemany("INSERT OR IGNORE INTO audit_events VALUES (?,?,?,?,?,?,?,?,?,?)", SEED_AUDIT_EVENTS)
         cur.executemany("INSERT OR IGNORE INTO user_accounts VALUES (?,?,?,?,?,?,?)", _seed_user_accounts())
+        cur.executemany("INSERT OR IGNORE INTO company_holidays VALUES (?,?,?,?,?,?)", SEED_HOLIDAYS)
+        cur.executemany("INSERT OR IGNORE INTO software_catalog VALUES (?,?,?,?,?,?)", SEED_SOFTWARE_CATALOG)
         conn.commit()
         conn.close()
 
@@ -1011,8 +1081,8 @@ def register_employee_account(
         return {"ok": False, "error": "Please enter a valid work email address."}
     if len(password or "") < 6:
         return {"ok": False, "error": "Password must be at least 6 characters."}
-    allowed_roles = {"Employee", "Manager", "HR Admin", "IT Admin"}
-    safe_role = access_role if access_role in allowed_roles else "Employee"
+    # SECURITY: Self-registration is ALWAYS locked to Employee (prevents privilege escalation to Admin/Manager)
+    safe_role = "Employee"
 
     existing = get_db().fetch_all(
         "SELECT employee_id FROM user_accounts WHERE LOWER(work_email) = LOWER(%s)",
@@ -1054,6 +1124,98 @@ def register_employee_account(
         "auth_method": "Registered",
         "user": {**(brief or {}), "employee_id": eid, "full_name": name, "access_role": safe_role, "work_email": email, "last_login_at": now_iso},
     }
+
+
+def update_employee_role(actor_id: str, target_employee_id: str, new_role: str) -> dict[str, Any]:
+    """Strictly HR Admin-only RBAC role management."""
+    actor = get_employee_brief(actor_id)
+    if not actor or actor.get("access_role") != "HR Admin":
+        return {"ok": False, "error": "Access denied: Only HR Admins can change employee RBAC roles."}
+    allowed_roles = {"Employee", "Manager", "HR Admin", "IT Admin"}
+    if new_role not in allowed_roles:
+        return {"ok": False, "error": f"Invalid role '{new_role}'."}
+    target = get_employee_brief(target_employee_id)
+    if not target:
+        return {"ok": False, "error": f"Employee {target_employee_id} not found."}
+    get_db().execute(
+        "UPDATE employees SET access_role = %s WHERE employee_id = %s",
+        "UPDATE employees SET access_role = ? WHERE employee_id = ?",
+        (new_role, target["employee_id"]),
+    )
+    return {"ok": True, "employee_id": target["employee_id"], "full_name": target["full_name"], "access_role": new_role}
+
+
+def get_ticket_by_id(ticket_id: str) -> dict[str, Any] | None:
+    rows = get_db().fetch_all(
+        "SELECT ticket_id, employee_id, category, priority, summary, status, assignee, sla_target, created_at FROM helpdesk_tickets WHERE UPPER(ticket_id) = UPPER(%s)",
+        "SELECT ticket_id, employee_id, category, priority, summary, status, assignee, sla_target, created_at FROM helpdesk_tickets WHERE UPPER(ticket_id) = UPPER(?)",
+        (ticket_id.strip(),),
+    )
+    return rows[0] if rows else None
+
+
+def get_custom_kb_doc(filename: str) -> dict[str, Any] | None:
+    rows = get_db().fetch_all(
+        "SELECT filename, title, uploaded_by, created_at FROM custom_kb_docs WHERE filename = %s",
+        "SELECT filename, title, uploaded_by, created_at FROM custom_kb_docs WHERE filename = ?",
+        (filename,),
+    )
+    return rows[0] if rows else None
+
+
+def list_holidays() -> list[dict[str, Any]]:
+    return get_db().fetch_all(
+        "SELECT holiday_id, date, day, name, type, offices FROM company_holidays ORDER BY date ASC",
+        "SELECT holiday_id, date, day, name, type, offices FROM company_holidays ORDER BY date ASC",
+        (),
+    )
+
+
+def list_software_catalog() -> list[dict[str, Any]]:
+    rows = get_db().fetch_all(
+        "SELECT id, name, category, sla, approval, desc_text AS desc FROM software_catalog ORDER BY id ASC",
+        "SELECT id, name, category, sla, approval, desc_text AS desc FROM software_catalog ORDER BY id ASC",
+        (),
+    )
+    return rows
+
+
+def save_chat_message(employee_id: str, role: str, content: str, meta: dict[str, Any] | None = None) -> None:
+    try:
+        mid = f"MSG-{secrets.token_hex(6)}"
+        now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        get_db().execute(
+            "INSERT INTO chat_messages (msg_id, employee_id, role, content, meta_json, created_at) VALUES (%s,%s,%s,%s,%s,%s)",
+            "INSERT INTO chat_messages (msg_id, employee_id, role, content, meta_json, created_at) VALUES (?,?,?,?,?,?)",
+            (mid, employee_id.upper(), role, content[:4000], json.dumps(meta or {}), now_iso),
+        )
+    except Exception:
+        pass
+
+
+def get_chat_history(employee_id: str, limit: int = 40) -> list[dict[str, Any]]:
+    try:
+        rows = get_db().fetch_all(
+            "SELECT msg_id, employee_id, role, content, meta_json, created_at FROM chat_messages WHERE employee_id = %s ORDER BY created_at ASC LIMIT %s",
+            "SELECT msg_id, employee_id, role, content, meta_json, created_at FROM chat_messages WHERE employee_id = ? ORDER BY created_at ASC LIMIT ?",
+            (employee_id.upper(), limit),
+        )
+        for r in rows:
+            try:
+                r["meta"] = json.loads(r.pop("meta_json", "{}") or "{}")
+            except Exception:
+                r["meta"] = {}
+        return rows
+    except Exception:
+        return []
+
+
+def clear_chat_history(employee_id: str) -> None:
+    get_db().execute(
+        "DELETE FROM chat_messages WHERE employee_id = %s",
+        "DELETE FROM chat_messages WHERE employee_id = ?",
+        (employee_id.upper(),),
+    )
 
 
 if __name__ == "__main__":

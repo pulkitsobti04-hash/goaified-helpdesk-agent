@@ -94,6 +94,33 @@ CREATE TABLE IF NOT EXISTS user_accounts (
     created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS company_holidays (
+    holiday_id VARCHAR(16) PRIMARY KEY,
+    date VARCHAR(16) NOT NULL,
+    day VARCHAR(24) NOT NULL,
+    name VARCHAR(120) NOT NULL,
+    type VARCHAR(24) NOT NULL DEFAULT 'Fixed',
+    offices VARCHAR(64) NOT NULL DEFAULT 'All India'
+);
+
+CREATE TABLE IF NOT EXISTS software_catalog (
+    id VARCHAR(32) PRIMARY KEY,
+    name VARCHAR(120) NOT NULL,
+    category VARCHAR(64) NOT NULL,
+    sla VARCHAR(64) NOT NULL,
+    approval VARCHAR(64) NOT NULL,
+    desc_text TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS chat_messages (
+    msg_id VARCHAR(32) PRIMARY KEY,
+    employee_id VARCHAR(16) NOT NULL REFERENCES employees(employee_id),
+    role VARCHAR(16) NOT NULL,
+    content TEXT NOT NULL,
+    meta_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL
+);
+
 INSERT INTO employees (
     employee_id, full_name, department, role_title, access_role, office_location, manager_id, manager_name,
     annual_leave_total, annual_leave_used, sick_leave_total, sick_leave_used,

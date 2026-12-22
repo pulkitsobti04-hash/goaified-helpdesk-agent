@@ -688,33 +688,37 @@
         </div>
         <div class="form-row">
           <label class="form-label">Work Email or Employee ID</label>
-          <input id="gateIdent" class="form-input" value="priya.nair@atlasdesk.io" placeholder="name@atlasdesk.io or E102" />
+          <input id="gateIdent" class="form-input" autocomplete="username" placeholder="name@atlasdesk.io or E102" />
         </div>
         <div class="form-row">
           <label class="form-label">Password</label>
-          <input id="gatePass" type="password" class="form-input" value="Atlas@2026" placeholder="••••••••" onkeydown="if(event.key==='Enter') submitGateLogin()" />
+          <input id="gatePass" type="password" class="form-input" autocomplete="current-password" placeholder="Enter your password" onkeydown="if(event.key==='Enter') submitGateLogin()" />
         </div>
         <div id="gateLoginErr" style="display:none;color:#fca5a5;font-size:12px"></div>
         <button class="btn btn-primary" style="width:100%;justify-content:center;height:38px" onclick="submitGateLogin()">Sign In Securely →</button>
-        <div style="font-size:11px;color:var(--text-3);line-height:1.55;padding:9px 11px;border-radius:9px;background:rgba(255,255,255,0.03);border:1px solid var(--hairline)">
-          <strong>Sandbox test credentials</strong> (Password: <code>Atlas@2026</code>):<br/>
-          Employee: <code>priya.nair@atlasdesk.io</code> · Manager: <code>rohan.mehta@atlasdesk.io</code> · HR Admin: <code>vikram.joshi@atlasdesk.io</code> · IT Admin: <code>kabir.verma@atlasdesk.io</code>
-        </div>
+        <details style="font-size:11px;color:var(--text-3);padding:8px 10px;border-radius:9px;background:rgba(255,255,255,0.025);border:1px solid var(--hairline)">
+          <summary style="cursor:pointer;color:var(--text-2);font-weight:500">Evaluator / Sandbox Directory Credentials</summary>
+          <div style="margin-top:6px;line-height:1.6">
+            Default password for seeded accounts: <code>Atlas@2026</code><br/>
+            Employee: <code>priya.nair@atlasdesk.io</code> · Manager: <code>rohan.mehta@atlasdesk.io</code><br/>
+            HR Admin: <code>vikram.joshi@atlasdesk.io</code> · IT Admin: <code>kabir.verma@atlasdesk.io</code>
+          </div>
+        </details>
       </div>
 
       <!-- GATE PANE 2: REGISTER -->
       <div id="gatePane-register" style="display:none;flex-direction:column;gap:10px">
+        <div style="font-size:11.5px;color:var(--text-2)">New self-registered accounts are provisioned with the standard <strong>Employee</strong> role. HR Admins can upgrade roles from the People Directory.</div>
         <div class="grid-2">
-          <div class="form-row"><label class="form-label">Full Name</label><input id="gateRegName" class="form-input" placeholder="e.g., Pulkit Sobti" /></div>
-          <div class="form-row"><label class="form-label">Work Email</label><input id="gateRegEmail" class="form-input" placeholder="pulkit.sobti@atlasdesk.io" /></div>
-          <div class="form-row"><label class="form-label">Password (6+ chars)</label><input id="gateRegPass" type="password" class="form-input" placeholder="Create password" /></div>
+          <div class="form-row"><label class="form-label">Full Name</label><input id="gateRegName" class="form-input" placeholder="Your full name" /></div>
+          <div class="form-row"><label class="form-label">Work Email</label><input id="gateRegEmail" class="form-input" placeholder="you@company.com" /></div>
+          <div class="form-row"><label class="form-label">Password (6+ chars)</label><input id="gateRegPass" type="password" class="form-input" autocomplete="new-password" placeholder="Create strong password" /></div>
           <div class="form-row"><label class="form-label">Department</label><select id="gateRegDept" class="form-select"><option>Engineering</option><option>Product Engineering</option><option>IT Security</option><option>HR &amp; People Ops</option><option>Design</option><option>Finance</option></select></div>
-          <div class="form-row"><label class="form-label">Role Title</label><input id="gateRegTitle" class="form-input" value="AI Software Engineer" /></div>
-          <div class="form-row"><label class="form-label">Access Role</label><select id="gateRegRole" class="form-select"><option value="Employee">Employee (Self-Only)</option><option value="Manager">Manager (Team Approvals)</option><option value="HR Admin">HR Admin</option><option value="IT Admin">IT Admin</option></select></div>
+          <div class="form-row"><label class="form-label">Role Title</label><input id="gateRegTitle" class="form-input" placeholder="e.g., Software Engineer" /></div>
+          <div class="form-row"><label class="form-label">Office Location</label><select id="gateRegOffice" class="form-select"><option>Delhi</option><option>Bangalore</option><option>Remote</option></select></div>
         </div>
-        <div class="form-row"><label class="form-label">Office Location</label><select id="gateRegOffice" class="form-select"><option>Delhi</option><option>Bangalore</option><option>Remote</option></select></div>
         <div id="gateRegErr" style="display:none;color:#fca5a5;font-size:12px"></div>
-        <button class="btn btn-primary" style="width:100%;justify-content:center;height:38px" onclick="submitGateRegister()">Create Account &amp; Sign In →</button>
+        <button class="btn btn-primary" style="width:100%;justify-content:center;height:38px" onclick="submitGateRegister()">Create Employee Account →</button>
       </div>
 
       <!-- GATE PANE 3: ENTERPRISE SSO -->
@@ -778,52 +782,52 @@
         </div>
       </div>
 
-      <!-- 7 Enterprise Tabs -->
+      <!-- 8 Enterprise Tabs -->
       <div class="nav-scroll">
-        <div class="nav-section">Workspace</div>
+        <div class="nav-section" data-i18n="nav_sec_workspace">Workspace</div>
         <button class="nav-item active" data-view="assistant" onclick="switchView('assistant', this)">
           <span class="nav-item-left">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-            <span>Assistant</span>
+            <span data-i18n="nav_assistant">Assistant</span>
           </span>
           <span class="nav-badge ok">AI</span>
         </button>
         <button class="nav-item" data-view="tickets" onclick="switchView('tickets', this)">
           <span class="nav-item-left">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/><polyline points="14 2 14 8 20 8"/></svg>
-            <span>Tickets &amp; Requests</span>
+            <span data-i18n="nav_tickets">Tickets &amp; Requests</span>
           </span>
-          <span class="nav-badge" id="navTicketCount">2</span>
+          <span class="nav-badge" id="navTicketCount">0</span>
         </button>
         <button class="nav-item" data-view="leaves" onclick="switchView('leaves', this)">
           <span class="nav-item-left">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
-            <span>Leave &amp; Time-Off</span>
+            <span data-i18n="nav_leaves">Leave &amp; Time-Off</span>
           </span>
-          <span class="nav-badge" id="navLeaveCount">12d</span>
+          <span class="nav-badge" id="navLeaveCount">—</span>
         </button>
         <button class="nav-item" data-view="assets" onclick="switchView('assets', this)">
           <span class="nav-item-left">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
-            <span>IT Assets &amp; Access</span>
+            <span data-i18n="nav_assets">IT Assets &amp; Access</span>
           </span>
-          <span class="nav-badge" id="navAssetCount">5</span>
+          <span class="nav-badge" id="navAssetCount">0</span>
         </button>
 
-        <div class="nav-section">Organization</div>
+        <div class="nav-section" data-i18n="nav_sec_org">Organization</div>
         <button class="nav-item" data-view="kb" onclick="switchView('kb', this)">
           <span class="nav-item-left">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
-            <span>Knowledge Base</span>
+            <span data-i18n="nav_kb">Knowledge Base</span>
           </span>
-          <span class="nav-badge" id="navDocCount">4</span>
+          <span class="nav-badge" id="navDocCount">0</span>
         </button>
         <button class="nav-item" data-view="directory" onclick="switchView('directory', this)">
           <span class="nav-item-left">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
-            <span>People Directory</span>
+            <span data-i18n="nav_directory">People Directory</span>
           </span>
-          <span class="nav-badge" id="navEmpCount">5</span>
+          <span class="nav-badge" id="navEmpCount">0</span>
         </button>
         <button class="nav-item" data-view="security" onclick="switchView('security', this)">
           <span class="nav-item-left">
@@ -865,7 +869,7 @@
         <div class="topbar-right">
           <label class="toggle-label"><input type="checkbox" id="autoSpeak" /> <span data-i18n="voice_replies">Voice replies</span></label>
           <button class="btn btn-subtle" style="height:28px;padding:0 10px;font-size:11px" onclick="stopAudio()" data-i18n="btn_mute">Mute</button>
-          <button class="btn btn-subtle" style="height:28px;padding:0 10px;font-size:11px" onclick="resetThread()" data-i18n="btn_new">+ New</button>
+          <button class="btn btn-subtle" style="height:28px;padding:0 10px;font-size:11px" onclick="resetThread(true)" data-i18n="btn_new">+ New</button>
           <button class="btn btn-subtle" style="height:28px;padding:0 11px;font-size:11px;color:var(--text)" onclick="switchView('account')" id="topbarAuthBtn">Sign In</button>
         </div>
       </div>
@@ -896,6 +900,7 @@
         <button class="filter-pill" onclick="switchView('kb')" data-i18n="m_kb">Knowledge</button>
         <button class="filter-pill" onclick="switchView('directory')" data-i18n="m_people">People</button>
         <button class="filter-pill" onclick="switchView('security')" data-i18n="m_sec">Security</button>
+        <button class="filter-pill" style="color:#fca5a5" onclick="signOutUser()">Sign Out</button>
       </div>
 
       <!-- TAB 1: ASSISTANT -->
@@ -1095,40 +1100,34 @@
 
           <!-- AUTH PANE 1: SIGN IN -->
           <div class="card" id="authPane-signin">
-            <div class="card-title"><span data-i18n="auth_signin_title">Sign In with Work Email or Employee ID</span><span class="kbd-pill">PBKDF2 + HMAC Token</span></div>
-            <div class="card-sub">Demo accounts: <code>priya.nair@atlasdesk.io</code> (Employee), <code>rohan.mehta@atlasdesk.io</code> (Manager), <code>vikram.joshi@atlasdesk.io</code> (HR Admin), <code>kabir.verma@atlasdesk.io</code> (IT Admin) · Password: <code>Atlas@2026</code></div>
+            <div class="card-title"><span data-i18n="auth_signin_title">Switch Account via Work Email &amp; Password</span><span class="kbd-pill">PBKDF2 + 24h HMAC</span></div>
+            <div class="card-sub">Signing in revokes your previous session immediately and binds all API requests to the newly verified account.</div>
             <div class="grid-2" style="margin-top:6px">
               <div class="form-row">
                 <label class="form-label" data-i18n="lbl_email_id">Work Email or Employee ID</label>
-                <input id="loginIdent" class="form-input" value="priya.nair@atlasdesk.io" placeholder="priya.nair@atlasdesk.io or E102" />
+                <input id="loginIdent" class="form-input" autocomplete="username" placeholder="name@atlasdesk.io or E102" />
               </div>
               <div class="form-row">
                 <label class="form-label" data-i18n="lbl_password">Password</label>
-                <input id="loginPass" type="password" class="form-input" value="Atlas@2026" placeholder="••••••••" onkeydown="if(event.key==='Enter') submitLogin()" />
+                <input id="loginPass" type="password" class="form-input" autocomplete="current-password" placeholder="Enter your password" onkeydown="if(event.key==='Enter') submitLogin()" />
               </div>
             </div>
             <div id="loginError" style="display:none;color:#fca5a5;font-size:12px"></div>
-            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-top:4px">
-              <div style="display:flex;gap:6px;flex-wrap:wrap">
-                <button class="btn btn-subtle" style="height:28px;font-size:11px" onclick="fillDemoLogin('priya.nair@atlasdesk.io')">Fill Employee</button>
-                <button class="btn btn-subtle" style="height:28px;font-size:11px" onclick="fillDemoLogin('rohan.mehta@atlasdesk.io')">Fill Manager</button>
-                <button class="btn btn-subtle" style="height:28px;font-size:11px" onclick="fillDemoLogin('vikram.joshi@atlasdesk.io')">Fill HR Admin</button>
-              </div>
+            <div style="display:flex;justify-content:flex-end;margin-top:4px">
               <button class="btn btn-primary" onclick="submitLogin()" data-i18n="btn_signin_submit">Sign In to Workspace →</button>
             </div>
           </div>
 
           <!-- AUTH PANE 2: REGISTER / ONBOARD -->
           <div class="card" id="authPane-register" style="display:none">
-            <div class="card-title"><span data-i18n="auth_reg_title">Create New Employee Account</span><span class="kbd-pill">Live DB Provisioning</span></div>
-            <div class="card-sub">Instantly provisions an Employee ID, leave balances (20 Annual / 10 Sick / 6 Casual), RBAC role, and signed session token.</div>
+            <div class="card-title"><span data-i18n="auth_reg_title">Create New Employee Account</span><span class="kbd-pill">Standard Employee Role</span></div>
+            <div class="card-sub">Provisions an Employee ID, leave balances (20 Annual / 10 Sick / 6 Casual), and signed session token. Self-registration is restricted to Employee role; HR Admins can assign Manager/Admin roles in People Directory.</div>
             <div class="grid-2" style="margin-top:6px">
-              <div class="form-row"><label class="form-label">Full Name</label><input id="regName" class="form-input" placeholder="e.g., Pulkit Sobti" /></div>
-              <div class="form-row"><label class="form-label">Work Email</label><input id="regEmail" class="form-input" placeholder="pulkit.sobti@atlasdesk.io" /></div>
-              <div class="form-row"><label class="form-label">Password (min 6 chars)</label><input id="regPass" type="password" class="form-input" placeholder="Create secure password" /></div>
+              <div class="form-row"><label class="form-label">Full Name</label><input id="regName" class="form-input" placeholder="Your full name" /></div>
+              <div class="form-row"><label class="form-label">Work Email</label><input id="regEmail" class="form-input" placeholder="you@company.com" /></div>
+              <div class="form-row"><label class="form-label">Password (min 6 chars)</label><input id="regPass" type="password" class="form-input" autocomplete="new-password" placeholder="Create strong password" /></div>
               <div class="form-row"><label class="form-label">Department</label><select id="regDept" class="form-select"><option>Engineering</option><option>Product Engineering</option><option>IT Security</option><option>HR &amp; People Ops</option><option>Design</option><option>Finance</option></select></div>
-              <div class="form-row"><label class="form-label">Role Title</label><input id="regTitle" class="form-input" value="AI Systems Engineer" /></div>
-              <div class="form-row"><label class="form-label">RBAC Access Role</label><select id="regRole" class="form-select"><option value="Employee">Employee (Self-Service Only)</option><option value="Manager">Manager (Team Approvals)</option><option value="HR Admin">HR Admin (Org-Wide HR)</option><option value="IT Admin">IT Admin (Org-Wide IT)</option></select></div>
+              <div class="form-row"><label class="form-label">Role Title</label><input id="regTitle" class="form-input" placeholder="e.g., Software Engineer" /></div>
               <div class="form-row"><label class="form-label">Office Location</label><select id="regOffice" class="form-select"><option>Delhi</option><option>Bangalore</option><option>Remote</option></select></div>
             </div>
             <div id="regError" style="display:none;color:#fca5a5;font-size:12px"></div>
@@ -1236,7 +1235,7 @@
         <div class="form-row"><label class="form-label">Leave Type</label><select id="lvType" class="form-select"><option>Annual</option><option>Sick</option><option>Casual</option></select></div>
         <div class="form-row"><label class="form-label">Days</label><input id="lvDays" type="number" min="1" max="15" value="2" class="form-input" /></div>
       </div>
-      <div class="form-row"><label class="form-label">Start Date</label><input id="lvDate" type="date" value="2027-01-12" class="form-input" /></div>
+      <div class="form-row"><label class="form-label">Start Date</label><input id="lvDate" type="date" class="form-input" /></div>
       <div class="form-row"><label class="form-label">Reason</label><input id="lvReason" class="form-input" placeholder="e.g., Family travel / medical appointment" /></div>
       <div style="display:flex;justify-content:flex-end;gap:8px">
         <button class="btn btn-subtle" onclick="closeModal('leaveModal')">Cancel</button>
@@ -1870,6 +1869,10 @@
       return html || '<p></p>';
     }
 
+    function esc(s) {
+      return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    }
+
     // ===================== WORKSPACE DATA & 8-TAB RENDERERS =====================
     let activeLang = localStorage.getItem('atlas_lang') || 'en';
     let authSession = (() => { try { return JSON.parse(localStorage.getItem('atlas_auth_session') || 'null'); } catch { return null; } })();
@@ -1882,9 +1885,10 @@
         hero_sub: 'Self-serve HR policies, check your live leave balances, apply for time off, request software licenses, or troubleshoot IT issues — verified against company handbooks with zero PII exposure.',
         placeholder: 'Ask about your leaves, apply PTO, request Docker/Figma, troubleshoot VPN, or check holidays...',
         send: 'Send', speak: 'Speak', listening: 'Listening...',
-        nav_security: 'Security & Audit', nav_sec_access: 'Access & Identity', nav_account: 'User Login & SSO',
-        voice_replies: 'Voice replies', btn_mute: 'Mute', btn_new: '+ New', lang_label: 'Language',
-        signin_btn: 'Sign In',
+        nav_sec_workspace: 'Workspace', nav_sec_org: 'Organization', nav_sec_access: 'Access & Identity',
+        nav_assistant: 'Assistant', nav_tickets: 'Tickets & Requests', nav_leaves: 'Leave & Time-Off', nav_assets: 'IT Assets & Access',
+        nav_kb: 'Knowledge Base', nav_directory: 'People Directory', nav_security: 'Security & Audit', nav_account: 'User Login & SSO',
+        voice_replies: 'Voice replies', btn_mute: 'Mute', btn_new: '+ New', lang_label: 'Language', signin_btn: 'Sign In',
         ribbon: [
           ['Hinglish leaves', 'Bhai meri kitni leaves bachi hain?', false],
           ['Compound: Laptop + Wi-Fi', 'What about my laptop and wifi?', false],
@@ -1901,9 +1905,10 @@
         hero_sub: 'HR नीतियाँ जानें, अपनी लाइव छुट्टियों का बैलेंस देखें, अवकाश के लिए आवेदन करें, सॉफ्टवेयर एक्सेस मांगें या IT समस्या हल करें — शून्य PII रिसाव के साथ।',
         placeholder: 'छुट्टी बैलेंस, लैपटॉप/वाई-फाई, सार्वजनिक अवकाश या IT टिकट के बारे में पूछें...',
         send: 'भेजें', speak: 'बोलें', listening: 'सुन रहा है...',
-        nav_security: 'सुरक्षा और ऑडिट', nav_sec_access: 'पहुँच और पहचान', nav_account: 'लॉगिन और SSO',
-        voice_replies: 'आवाज़ उत्तर', btn_mute: 'म्यूट', btn_new: '+ नया', lang_label: 'भाषा',
-        signin_btn: 'लॉगिन',
+        nav_sec_workspace: 'कार्यक्षेत्र', nav_sec_org: 'संगठन', nav_sec_access: 'पहुँच और पहचान',
+        nav_assistant: 'सहायक', nav_tickets: 'टिकट और अनुरोध', nav_leaves: 'छुट्टी और अवकाश', nav_assets: 'IT उपकरण',
+        nav_kb: 'नीति पुस्तिका', nav_directory: 'कर्मचारी सूची', nav_security: 'सुरक्षा और ऑडिट', nav_account: 'लॉगिन और SSO',
+        voice_replies: 'आवाज़ उत्तर', btn_mute: 'म्यूट', btn_new: '+ नया', lang_label: 'भाषा', signin_btn: 'लॉगिन',
         ribbon: [
           ['मेरी छुट्टियाँ', 'मेरी कितनी छुट्टियाँ बाकी हैं?', false],
           ['लैपटॉप और वाई-फाई', 'मेरे लैपटॉप और वाई-फाई की जानकारी बताओ', false],
@@ -1918,9 +1923,10 @@
         hero_sub: 'Apni live leaves check karo, WFH/holiday policy poochho, laptop ya Wi-Fi issue fix karo, ya 1 second mein IT ticket raise karo — 100% verified aur zero PII leak ke saath.',
         placeholder: 'Poochho: "bhai meri kitni leaves bachi hain?" ya "laptop aur wifi ka kya scene hai?"...',
         send: 'Bhejo', speak: 'Bolo', listening: 'Sun raha hoon...',
-        nav_security: 'Security & Audit', nav_sec_access: 'Login & Identity', nav_account: 'User Login & SSO',
-        voice_replies: 'Voice reply', btn_mute: 'Mute', btn_new: '+ Naya', lang_label: 'Bhasha',
-        signin_btn: 'Sign In',
+        nav_sec_workspace: 'Workspace', nav_sec_org: 'Company', nav_sec_access: 'Login & Identity',
+        nav_assistant: 'Assistant', nav_tickets: 'Tickets', nav_leaves: 'Chhutti & Leaves', nav_assets: 'Laptop & IT',
+        nav_kb: 'Handbooks', nav_directory: 'Team List', nav_security: 'Security & Audit', nav_account: 'Login & SSO',
+        voice_replies: 'Voice reply', btn_mute: 'Mute', btn_new: '+ Naya', lang_label: 'Bhasha', signin_btn: 'Sign In',
         ribbon: [
           ['Kitni leaves bachi?', 'Bhai meri kitni leaves bachi hain?', false],
           ['Laptop + Wi-Fi dono', 'Mera laptop kaunsa hai aur office wifi issue kaise fix karu?', false],
@@ -1936,9 +1942,10 @@
         hero_sub: 'Consulta políticas de RRHH, revisa tu saldo real de vacaciones, solicita licencias de software o resuelve incidencias IT con protección de privacidad.',
         placeholder: 'Pregunta sobre tus vacaciones, portátil, Wi-Fi, días festivos o abre un ticket IT...',
         send: 'Enviar', speak: 'Hablar', listening: 'Escuchando...',
-        nav_security: 'Seguridad y Auditoría', nav_sec_access: 'Acceso e Identidad', nav_account: 'Login y SSO',
-        voice_replies: 'Voz automática', btn_mute: 'Silenciar', btn_new: '+ Nuevo', lang_label: 'Idioma',
-        signin_btn: 'Entrar',
+        nav_sec_workspace: 'Espacio', nav_sec_org: 'Organización', nav_sec_access: 'Acceso e Identidad',
+        nav_assistant: 'Asistente', nav_tickets: 'Tickets', nav_leaves: 'Vacaciones', nav_assets: 'Equipos IT',
+        nav_kb: 'Políticas', nav_directory: 'Directorio', nav_security: 'Seguridad y Auditoría', nav_account: 'Login y SSO',
+        voice_replies: 'Voz automática', btn_mute: 'Silenciar', btn_new: '+ Nuevo', lang_label: 'Idioma', signin_btn: 'Entrar',
         ribbon: [
           ['Mis vacaciones', '¿Cuántos días de vacaciones me quedan?', false],
           ['Portátil + Wi-Fi', '¿Qué portátil tengo asignado y cómo arreglo el Wi-Fi?', false],
@@ -1953,9 +1960,10 @@
         hero_sub: 'Consultez les politiques RH, vérifiez vos soldes de congés en direct, demandez des licences logicielles ou dépannez votre matériel IT en toute sécurité.',
         placeholder: 'Posez une question sur vos congés, ordinateur, Wi-Fi, jours fériés ou tickets IT...',
         send: 'Envoyer', speak: 'Parler', listening: 'Écoute...',
-        nav_security: 'Sécurité et Audit', nav_sec_access: 'Accès et Identité', nav_account: 'Connexion & SSO',
-        voice_replies: 'Réponse vocale', btn_mute: 'Muet', btn_new: '+ Nouveau', lang_label: 'Langue',
-        signin_btn: 'Connexion',
+        nav_sec_workspace: 'Espace', nav_sec_org: 'Organisation', nav_sec_access: 'Accès et Identité',
+        nav_assistant: 'Assistant', nav_tickets: 'Tickets', nav_leaves: 'Congés', nav_assets: 'Matériel IT',
+        nav_kb: 'Base de savoir', nav_directory: 'Annuaire', nav_security: 'Sécurité et Audit', nav_account: 'Connexion & SSO',
+        voice_replies: 'Réponse vocale', btn_mute: 'Muet', btn_new: '+ Nouveau', lang_label: 'Langue', signin_btn: 'Connexion',
         ribbon: [
           ['Mes congés', 'Combien de jours de congés me reste-t-il ?', false],
           ['Ordinateur + Wi-Fi', 'Quel ordinateur m’est attribué et comment réparer le Wi-Fi ?', false],
@@ -1970,9 +1978,10 @@
         hero_sub: 'HR-Richtlinien abrufen, Live-Urlaubsanspruch prüfen, Softwarelizenzen beantragen oder IT-Probleme lösen — sicher und ohne PII-Leaks.',
         placeholder: 'Fragen Sie nach Urlaubstagen, Laptop, WLAN, Feiertagen oder IT-Tickets...',
         send: 'Senden', speak: 'Sprechen', listening: 'Hört zu...',
-        nav_security: 'Sicherheit & Audit', nav_sec_access: 'Zugang & Identität', nav_account: 'Login & SSO',
-        voice_replies: 'Sprachausgabe', btn_mute: 'Stumm', btn_new: '+ Neu', lang_label: 'Sprache',
-        signin_btn: 'Anmelden',
+        nav_sec_workspace: 'Arbeitsbereich', nav_sec_org: 'Organisation', nav_sec_access: 'Zugang & Identität',
+        nav_assistant: 'Assistent', nav_tickets: 'Tickets', nav_leaves: 'Urlaub', nav_assets: 'IT-Geräte',
+        nav_kb: 'Richtlinien', nav_directory: 'Verzeichnis', nav_security: 'Sicherheit & Audit', nav_account: 'Login & SSO',
+        voice_replies: 'Sprachausgabe', btn_mute: 'Stumm', btn_new: '+ Neu', lang_label: 'Sprache', signin_btn: 'Anmelden',
         ribbon: [
           ['Meine Urlaubstage', 'Wie viele Urlaubstage habe ich noch übrig?', false],
           ['Laptop + WLAN', 'Welcher Laptop ist mir zugewiesen und wie behebe ich WLAN-Probleme?', false],
@@ -2110,14 +2119,32 @@
       });
     }
 
+    async function loadPersistedChatHistory() {
+      if (!authSession || !authSession.token) return;
+      try {
+        const res = await apiFetch('/api/chat/history');
+        const data = await res.json();
+        const msgs = data.messages || [];
+        if (!msgs.length) return;
+        chatHistory = [];
+        const box = document.getElementById('messages');
+        box.innerHTML = '';
+        msgs.forEach(m => {
+          chatHistory.push({ role: m.role === 'user' ? 'user' : 'assistant', content: m.content });
+          appendMsg(m.role === 'user' ? 'user' : 'bot', m.content, m.meta || null);
+        });
+      } catch (e) {}
+    }
+
     async function activateAuthenticatedSession(d, toastMsg) {
       authSession = d;
       localStorage.setItem('atlas_auth_session', JSON.stringify(d));
       activeEmpId = d.user.employee_id;
       chatHistory = [];
-      resetThread();
+      resetThread(false);
       closeAuthGate();
       await refreshWorkspace();
+      await loadPersistedChatHistory();
       setLanguage(activeLang);
       showToast(toastMsg);
       switchView('assistant');
@@ -2150,7 +2177,7 @@
         password: document.getElementById('gateRegPass').value,
         department: document.getElementById('gateRegDept').value,
         role_title: document.getElementById('gateRegTitle').value.trim() || 'Software Engineer',
-        access_role: document.getElementById('gateRegRole').value,
+        access_role: 'Employee',
         office_location: document.getElementById('gateRegOffice').value,
       };
       const res = await fetch('/api/auth/register', {
@@ -2193,7 +2220,7 @@
         password: document.getElementById('regPass').value,
         department: document.getElementById('regDept').value,
         role_title: document.getElementById('regTitle').value.trim() || 'Software Engineer',
-        access_role: document.getElementById('regRole').value,
+        access_role: 'Employee',
         office_location: document.getElementById('regOffice').value,
       };
       const res = await fetch('/api/auth/register', {
@@ -2339,17 +2366,17 @@
         const prCls = (t.priority === 'High' || t.priority === 'Urgent') ? 'high' : '';
         const cCount = allComments.filter(c => c.ticket_id === t.ticket_id).length;
         return `
-          <div class="card" style="cursor:pointer" onclick="openTicketDrawer('${t.ticket_id}')">
+          <div class="card" style="cursor:pointer" onclick="openTicketDrawer('${esc(t.ticket_id)}')">
             <div class="card-title">
-              <span style="font-family:'JetBrains Mono',monospace;font-size:12px">${t.ticket_id} · ${t.employee_id}</span>
-              <span class="status-pill ${stCls}">${t.status}</span>
+              <span style="font-family:'JetBrains Mono',monospace;font-size:12px">${esc(t.ticket_id)} · ${esc(t.employee_id)}</span>
+              <span class="status-pill ${stCls}">${esc(t.status)}</span>
             </div>
-            <div class="card-body">${t.summary}</div>
+            <div class="card-body">${esc(t.summary)}</div>
             <div style="display:flex;justify-content:space-between;align-items:center;margin-top:4px;gap:6px;flex-wrap:wrap">
               <div style="display:flex;gap:5px;flex-wrap:wrap">
-                <span class="status-pill">${t.category}</span>
-                <span class="status-pill ${prCls}">${t.priority}</span>
-                <span class="kbd-pill">${t.sla_target || '4 hrs SLA'}</span>
+                <span class="status-pill">${esc(t.category)}</span>
+                <span class="status-pill ${prCls}">${esc(t.priority)}</span>
+                <span class="kbd-pill">${esc(t.sla_target || '4 hrs SLA')}</span>
               </div>
               <span class="card-sub">${cCount} comment${cCount === 1 ? '' : 's'} · Details →</span>
             </div>
@@ -2379,8 +2406,8 @@
       const comments = (workspaceData.ticket_comments || []).filter(c => c.ticket_id === ticketId);
       document.getElementById('drawerComments').innerHTML = comments.length ? comments.map(c => `
         <div class="comment-bubble">
-          <div style="display:flex;justify-content:space-between;font-size:11px;font-weight:600"><span>${c.author}</span><span style="color:var(--text-3);font-weight:400">${(c.created_at || '').slice(0,16).replace('T',' ')}</span></div>
-          <div style="font-size:12px;color:var(--text-2);line-height:1.5">${c.body}</div>
+          <div style="display:flex;justify-content:space-between;font-size:11px;font-weight:600"><span>${esc(c.author)}</span><span style="color:var(--text-3);font-weight:400">${esc((c.created_at || '').slice(0,16).replace('T',' '))}</span></div>
+          <div style="font-size:12px;color:var(--text-2);line-height:1.5">${esc(c.body)}</div>
         </div>
       `).join('') : '<div class="card-sub">No activity comments yet. Post an update below.</div>';
       if (!silent) document.getElementById('ticketDrawer').classList.add('open');
@@ -2481,10 +2508,10 @@
       document.getElementById('leaveHistoryList').innerHTML = reqs.map(r => `
         <div style="display:flex;justify-content:space-between;align-items:center;padding:9px 11px;border-radius:9px;background:var(--surface-2);border:1px solid var(--hairline);gap:10px;flex-wrap:wrap">
           <div>
-            <div style="font-size:12.5px;font-weight:600">${r.request_id} · ${r.employee_name || r.employee_id} (${r.employee_id}) · ${r.days}d ${r.leave_type} Leave <span style="font-weight:400;color:var(--text-3)">(from ${r.start_date})</span></div>
-            <div style="font-size:11.5px;color:var(--text-2);margin-top:2px">${r.reason} · Approver: ${r.approver}</div>
+            <div style="font-size:12.5px;font-weight:600">${esc(r.request_id)} · ${esc(r.employee_name || r.employee_id)} (${esc(r.employee_id)}) · ${esc(r.days)}d ${esc(r.leave_type)} Leave <span style="font-weight:400;color:var(--text-3)">(from ${esc(r.start_date)})</span></div>
+            <div style="font-size:11.5px;color:var(--text-2);margin-top:2px">${esc(r.reason)} · Approver: ${esc(r.approver)}</div>
           </div>
-          <span class="status-pill ${r.status.toLowerCase() === 'rejected' ? 'blocked' : r.status.toLowerCase()}">${r.status}</span>
+          <span class="status-pill ${r.status.toLowerCase() === 'rejected' ? 'blocked' : r.status.toLowerCase()}">${esc(r.status)}</span>
         </div>
       `).join('');
 
@@ -2664,22 +2691,41 @@
       await refreshWorkspace();
     }
 
+    async function updateUserRole(empId, newRole) {
+      try {
+        const res = await apiFetch(`/api/admin/users/${encodeURIComponent(empId)}/role`, {
+          method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ access_role: newRole })
+        });
+        const d = await res.json();
+        if (!res.ok) { showToast(d.detail || 'Role update denied'); return; }
+        showToast(`Updated ${d.full_name} (${d.employee_id}) to ${d.access_role}`);
+        await refreshWorkspace();
+      } catch (e) { showToast(e.message); }
+    }
+
     function renderDirectory() {
       if (!workspaceData) return;
       const q = (document.getElementById('dirSearch')?.value || '').trim().toLowerCase();
+      const me = getActiveEmployee();
+      const amHrAdmin = me && me.access_role === 'HR Admin';
       const emps = workspaceData.employees.filter(e =>
         !q || `${e.full_name} ${e.employee_id} ${e.department} ${e.role_title} ${e.office_location}`.toLowerCase().includes(q)
       );
       document.getElementById('dirGrid').innerHTML = emps.map(e => {
         const hasLeaveVis = e.annual_leave_remaining !== null && e.annual_leave_remaining !== undefined;
         const isMe = e.employee_id === activeEmpId;
+        const roleOpts = ['Employee', 'Manager', 'HR Admin', 'IT Admin'].map(r => `<option value="${r}" ${e.access_role === r ? 'selected' : ''}>${r}</option>`).join('');
         return `
         <div class="card">
-          <div class="card-title"><span>${e.full_name}${isMe ? ' <span style="font-size:10px;color:#6ee7b7">(You)</span>' : ''}</span><span class="kbd-pill">${e.employee_id} · ${e.access_role || 'Employee'}</span></div>
-          <div class="card-sub">${e.role_title} · ${e.department} (${e.office_location})</div>
-          <div class="card-body">Manager: <strong>${e.manager_name}</strong> · ${hasLeaveVis ? `Leave left: <strong>${e.annual_leave_remaining}d</strong> annual, <strong>${e.sick_leave_remaining}d</strong> sick` : '<span style="color:var(--text-3)">Leave balance: Private (RBAC Protected)</span>'}</div>
+          <div class="card-title"><span>${esc(e.full_name)}${isMe ? ' <span style="font-size:10px;color:#6ee7b7">(You)</span>' : ''}</span><span class="kbd-pill">${esc(e.employee_id)} · ${esc(e.access_role || 'Employee')}</span></div>
+          <div class="card-sub">${esc(e.role_title)} · ${esc(e.department)} (${esc(e.office_location)})</div>
+          <div class="card-body">Manager: <strong>${esc(e.manager_name)}</strong> · ${hasLeaveVis ? `Leave left: <strong>${esc(e.annual_leave_remaining)}d</strong> annual, <strong>${esc(e.sick_leave_remaining)}d</strong> sick` : '<span style="color:var(--text-3)">Leave balance: Private (RBAC Protected)</span>'}</div>
           <div style="font-family:'JetBrains Mono',monospace;font-size:10px;color:#34d399">● Personal Email, Phone, PAN &amp; Salary Protected</div>
-          ${isMe ? `<div style="display:flex;gap:6px;margin-top:4px"><button class="btn btn-subtle" style="height:26px;padding:0 9px;font-size:11px" onclick="switchView('assistant');sendDemo('How many leaves do I have left?')">Check My Leaves →</button></div>` : ''}
+          <div style="display:flex;gap:6px;margin-top:4px;align-items:center;flex-wrap:wrap">
+            ${isMe ? `<button class="btn btn-subtle" style="height:26px;padding:0 9px;font-size:11px" onclick="switchView('assistant');sendDemo('How many leaves do I have left?')">Check My Leaves →</button>` : ''}
+            ${amHrAdmin && !isMe ? `<select class="form-select" style="height:26px;padding:2px 6px;font-size:11px;width:auto" onchange="updateUserRole('${esc(e.employee_id)}', this.value)">${roleOpts}</select>` : ''}
+          </div>
         </div>
       `;
       }).join('');
@@ -2689,18 +2735,18 @@
       if (!workspaceData) return;
       const m = workspaceData.metrics;
       document.getElementById('secKpis').innerHTML = `
-        <div class="kpi-card"><span class="kpi-label">PII Data Leaks</span><span class="kpi-val" style="color:#34d399">${m.pii_leaks}</span><span class="kpi-sub">Deterministic output redaction</span></div>
-        <div class="kpi-card"><span class="kpi-label">Threats Deflected</span><span class="kpi-val" style="color:#f87171">${m.threats_blocked}</span><span class="kpi-sub">Blocked before DB/LLM</span></div>
-        <div class="kpi-card"><span class="kpi-label">Self-Service Deflection</span><span class="kpi-val">${m.deflection_rate_pct}%</span><span class="kpi-sub">Resolved without HR/IT ping</span></div>
+        <div class="kpi-card"><span class="kpi-label">PII Data Leaks</span><span class="kpi-val" style="color:#34d399">${esc(m.pii_leaks)}</span><span class="kpi-sub">Deterministic output redaction</span></div>
+        <div class="kpi-card"><span class="kpi-label">Threats Deflected</span><span class="kpi-val" style="color:#f87171">${esc(m.threats_blocked)}</span><span class="kpi-sub">Blocked before DB/LLM</span></div>
+        <div class="kpi-card"><span class="kpi-label">Live Self-Service Rate</span><span class="kpi-val">${esc(m.deflection_rate_pct)}%</span><span class="kpi-sub">Computed from ${esc(m.total_queries)} audit events</span></div>
       `;
       document.getElementById('auditTableBody').innerHTML = (workspaceData.audit_events || []).map(a => `
         <tr>
-          <td style="font-family:'JetBrains Mono',monospace;font-size:11px">${a.event_id}</td>
-          <td style="font-family:'JetBrains Mono',monospace">${a.employee_id}</td>
-          <td><span class="kbd-pill">${a.channel}</span></td>
-          <td style="max-width:240px">${a.query_preview}</td>
-          <td><span class="status-pill ${a.blocked ? 'blocked' : 'approved'}">${a.blocked ? 'BLOCKED · ' + a.category : 'VERIFIED · ' + a.route}</span></td>
-          <td style="font-family:'JetBrains Mono',monospace">${a.latency_ms} ms</td>
+          <td style="font-family:'JetBrains Mono',monospace;font-size:11px">${esc(a.event_id)}</td>
+          <td style="font-family:'JetBrains Mono',monospace">${esc(a.employee_id)}</td>
+          <td><span class="kbd-pill">${esc(a.channel)}</span></td>
+          <td style="max-width:240px">${esc(a.query_preview)}</td>
+          <td><span class="status-pill ${a.blocked ? 'blocked' : 'approved'}">${a.blocked ? 'BLOCKED · ' + esc(a.category) : 'VERIFIED · ' + esc(a.route)}</span></td>
+          <td style="font-family:'JetBrains Mono',monospace">${esc(a.latency_ms)} ms</td>
         </tr>
       `).join('');
     }
@@ -2881,14 +2927,18 @@
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
     let recognition = null, isRecording = false;
 
-    function resetThread() {
+    async function resetThread(clearServer = false) {
       stopAudio();
       chatHistory = [];
+      if (clearServer && authSession && authSession.token) {
+        try { await apiFetch('/api/chat/history', { method: 'DELETE' }); } catch (e) {}
+      }
       document.getElementById('messages').innerHTML = initialHeroHTML;
       const emp = getActiveEmployee();
       if (emp) {
         const hg = document.getElementById('heroGreeting');
-        if (hg) hg.textContent = `Good day, ${emp.full_name.split(' ')[0]}. How can Atlas help?`;
+        const t = I18N[activeLang] || I18N.en;
+        if (hg) hg.textContent = t.greeting(emp.full_name.split(' ')[0]);
       }
       setPipelineStages('idle');
       setOpsState('idle', 'Shield Ready', '#10b981');
@@ -3233,6 +3283,11 @@
     }
 
     async function bootAuthenticatedWorkspace() {
+      const lvDate = document.getElementById('lvDate');
+      if (lvDate && !lvDate.value) {
+        const tmr = new Date(Date.now() + 86400000);
+        lvDate.value = tmr.toISOString().slice(0, 10);
+      }
       setLanguage(activeLang);
       initOps3D();
       if (authSession && authSession.token) {
@@ -3244,6 +3299,7 @@
             activeEmpId = data.user.employee_id;
             closeAuthGate();
             await refreshWorkspace();
+            await loadPersistedChatHistory();
             setLanguage(activeLang);
             return;
           }

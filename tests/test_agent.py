@@ -431,4 +431,101 @@ def test_21_session_auth_prevents_impersonation_and_revokes_on_logout() -> None:
     assert after_ws.status_code == 401
 
 
+def test_22_self_registration_blocks_privilege_escalation_and_admin_can_promote() -> None:
+    client = TestClient(app)
+
+    # Attempt to self-register as HR Admin -> server MUST force Employee role
+    reg = client.post(
+        "/api/auth/register",
+        json={
+            "full_name": "Karan Gill",
+            "work_email": "karan.gill.sec@atlasdesk.io",
+            "password": "StrongPassword99",
+            "department": "Engineering",
+            "role_title": "Engineer",
+            "access_role": "HR Admin",
+            "office_location": "Delhi",
+        },
+    )
+    assert reg.status_code == 200
+    body = reg.json()
+    assert body["user"]["access_role"] == "Employee"
+    new_id = body["user"]["employee_id"]
+    emp_headers = {"Authorization": f"Bearer {body['token']}"}
+
+    # Employee cannot promote themselves
+    self_prom = client.patch(f"/api/admin/users/{new_id}/role", headers=emp_headers, json={"access_role": "HR Admin"})
+    assert self_prom.status_code == 403
+
+    # Real HR Admin (E105) can promote the employee to Manager
+    hr_login = client.post("/api/auth/login", json={"identifier": "vikram.joshi@atlasdesk.io", "password": "Atlas@2026"})
+    assert hr_login.status_code == 200
+    hr_headers = {"Authorization": f"Bearer {hr_login.json()['token']}"}
+    prom = client.patch(f"/api/admin/users/{new_id}/role", headers=hr_headers, json={"access_role": "Manager"})
+    assert prom.status_code == 200
+    assert prom.json()["access_role"] == "Manager"
+
+
+def test_23_idor_blocked_on_tickets_comments_and_kb_delete() -> None:
+    client = TestClient(app)
+
+    # Login as Employee E102 (Priya Nair)
+    e102_tok = client.post("/api/auth/login", json={"identifier": "priya.nair@atlasdesk.io", "password": "Atlas@2026"}).json()["token"]
+    e102_hdr = {"Authorization": f"Bearer {e102_tok}"}
+
+    # HD-1003 belongs to E101 (Aarav Sharma) -> E102 MUST get 403 on PATCH and comment POST
+    patch_other = client.patch("/api/tickets/HD-1003", headers=e102_hdr, json={"status": "Resolved"})
+    assert patch_other.status_code == 403
+
+    cmt_other = client.post("/api/tickets/HD-1003/comments", headers=e102_hdr, json={"employee_id": "E102", "body": "Unauthorized comment"})
+    assert cmt_other.status_code == 403
+
+    # HR Admin E105 uploads a custom policy -> Employee E102 MUST get 403 trying to delete it
+    e105_tok = client.post("/api/auth/login", json={"identifier": "vikram.joshi@atlasdesk.io", "password": "Atlas@2026"}).json()["token"]
+    e105_hdr = {"Authorization": f"Bearer {e105_tok}"}
+    up = client.post(
+        "/api/kb/add",
+        headers=e105_hdr,
+        json={"title": "Admin Only Security Charter", "content": "Only HR Admins or IT Admins may remove or modify this official security charter document."},
+    )
+    assert up.status_code == 200
+    fname = up.json()["document"]["filename"]
+
+    del_emp = client.delete(f"/api/kb/{fname}", headers=e102_hdr)
+    assert del_emp.status_code == 403
+
+    del_admin = client.delete(f"/api/kb/{fname}", headers=e105_hdr)
+    assert del_admin.status_code == 200
+
+
+def test_24_persistent_chat_history_and_spanish_holiday_grounding() -> None:
+    client = TestClient(app)
+    tok = client.post("/api/auth/login", json={"identifier": "priya.nair@atlasdesk.io", "password": "Atlas@2026"}).json()["token"]
+    hdr = {"Authorization": f"Bearer {tok}"}
+
+    client.delete("/api/chat/history", headers=hdr)
+    chat = client.post(
+        "/api/chat",
+        headers=hdr,
+        json={"query": "¿Cuántos días festivos públicos tenemos al año?", "language": "es"},
+    )
+    assert chat.status_code == 200
+    cbody = chat.json()
+    assert cbody["blocked"] is False
+    assert any(s["source"] in ("hr_leave_policy.md", "india_holidays_payroll_2026.md") for s in cbody["sources"])
+    assert "12" in cbody["answer"]
+
+    # Chat history must be persisted in DB for E102
+    hist = client.get("/api/chat/history", headers=hdr)
+    assert hist.status_code == 200
+    msgs = hist.json()["messages"]
+    assert len(msgs) >= 2
+    assert msgs[-2]["role"] == "user"
+    assert msgs[-1]["role"] == "bot"
+
+    client.delete("/api/chat/history", headers=hdr)
+    assert client.get("/api/chat/history", headers=hdr).json()["messages"] == []
+
+
+
 

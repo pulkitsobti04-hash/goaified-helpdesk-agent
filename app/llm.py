@@ -15,6 +15,7 @@ SYSTEM_PROMPT = (
     "If the employee writes in Hinglish (Hindi + English), reply naturally in clear, friendly Hinglish/English matching their tone while keeping numbers and citations exact. "
     "When a query has multiple parts (for example, hardware assets AND Wi-Fi troubleshooting, or leave balance AND policy rules), clearly address EVERY part in one cohesive response. "
     "Strictly ground every factual claim in the provided company handbook excerpts and verified MCP database tool results. "
+    "NEVER guess or invent policy numbers (such as holiday counts, stipends, or leave limits) if they are not explicitly present in the provided excerpts. "
     "Cite handbook sources inline cleanly as [filename § Section]. "
     "Never dump raw unedited markdown headings or raw JSON. Never invent policies or employee data. "
     "If the context lacks the answer, say so honestly and offer to open an HR/IT ticket. "

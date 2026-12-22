@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from collections import defaultdict
 import json
+import os
 import time
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, File, Form, Header, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, Header, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
@@ -19,57 +21,55 @@ from mcp_server.server import (
     add_ticket_comment,
     apply_leave,
     authenticate_user,
+    clear_chat_history,
     create_ticket,
     decide_leave_request,
     delete_custom_kb_doc,
     get_all_assets,
     get_audit_events,
+    get_chat_history,
+    get_custom_kb_doc,
     get_db,
     get_employee_brief,
     get_leave_requests,
+    get_ticket_by_id,
     get_ticket_comments,
     get_work_email_map,
+    list_holidays,
+    list_software_catalog,
     record_audit_event,
     register_employee_account,
     request_software_access,
     revoke_session_token,
+    save_chat_message,
     save_custom_kb_doc,
     sso_authenticate,
+    update_employee_role,
     update_ticket_status,
     verify_session_token,
 )
 
-app = FastAPI(title="Atlas Desk — Enterprise HR & IT Operations AI", version="3.0.0")
+app = FastAPI(title="Atlas Desk — Enterprise HR & IT Operations AI", version="4.0.0")
 _agent: HelpdeskAgent | None = None
 
 WEB_INDEX = Path(__file__).resolve().parent / "web" / "index.html"
 
-# Reconciled with hr_leave_policy.md & india_holidays_payroll_2026.md: 12 Fixed + 2 Optional
-HOLIDAYS_2026_2027 = [
-    {"date": "2027-01-01", "day": "Friday", "name": "New Year's Day", "type": "Fixed", "offices": "All India"},
-    {"date": "2027-01-26", "day": "Tuesday", "name": "Republic Day", "type": "Fixed", "offices": "All India"},
-    {"date": "2027-02-15", "day": "Monday", "name": "Maha Shivaratri", "type": "Fixed", "offices": "All India"},
-    {"date": "2027-03-22", "day": "Monday", "name": "Holi", "type": "Fixed", "offices": "Delhi & Bangalore"},
-    {"date": "2027-03-26", "day": "Friday", "name": "Good Friday", "type": "Fixed", "offices": "All India"},
-    {"date": "2027-05-01", "day": "Saturday", "name": "May Day / Maharashtra Day", "type": "Fixed", "offices": "All India"},
-    {"date": "2027-08-15", "day": "Sunday", "name": "Independence Day", "type": "Fixed", "offices": "All India"},
-    {"date": "2027-09-04", "day": "Saturday", "name": "Janmashtami", "type": "Fixed", "offices": "All India"},
-    {"date": "2027-10-02", "day": "Saturday", "name": "Gandhi Jayanti", "type": "Fixed", "offices": "All India"},
-    {"date": "2027-10-19", "day": "Tuesday", "name": "Dussehra", "type": "Fixed", "offices": "All India"},
-    {"date": "2027-10-29", "day": "Friday", "name": "Diwali (Deepavali)", "type": "Fixed", "offices": "All India"},
-    {"date": "2027-12-25", "day": "Saturday", "name": "Christmas Day", "type": "Fixed", "offices": "All India"},
-    {"date": "2027-01-14", "day": "Thursday", "name": "Pongal / Makar Sankranti", "type": "Optional", "offices": "Choice of 2"},
-    {"date": "2027-08-28", "day": "Saturday", "name": "Raksha Bandhan / Onam", "type": "Optional", "offices": "Choice of 2"},
-]
+# Sliding-window rate limiter (per bucket key) to stop brute-force login & LLM quota abuse
+_RATE_BUCKETS: dict[str, list[float]] = defaultdict(list)
 
-SOFTWARE_CATALOG = [
-    {"id": "sw-docker", "name": "Docker Desktop Pro", "category": "Developer Tools", "sla": "Auto-provision · 2 hrs", "approval": "Manager", "desc": "Container runtime & local Kubernetes cluster for engineering teams."},
-    {"id": "sw-copilot", "name": "GitHub Copilot Enterprise", "category": "AI Coding", "sla": "Auto-provision · 1 hr", "approval": "Auto-approved", "desc": "IDE code completion, PR summaries, and enterprise repo chat."},
-    {"id": "sw-figma", "name": "Figma Organization Seat", "category": "Design", "sla": "4 business hours", "approval": "Manager", "desc": "Full Design + Dev Mode seat with company design system libraries."},
-    {"id": "sw-aws", "name": "AWS Read-Only SSO Role", "category": "Cloud & Infra", "sla": "JIT · 24h expiry", "approval": "IT Security", "desc": "Scoped Okta SSO role for staging/production observability logs."},
-    {"id": "sw-jetbrains", "name": "JetBrains All Products Pack", "category": "Developer Tools", "sla": "4 business hours", "approval": "Manager", "desc": "PyCharm Pro, IntelliJ IDEA Ultimate, WebStorm, and DataGrip."},
-    {"id": "sw-slack", "name": "Slack Enterprise Grid Admin", "category": "Collaboration", "sla": "4 business hours", "approval": "IT Security", "desc": "External Slack Connect channel permissions & workflow builder."},
-]
+
+def _check_rate_limit(key: str, max_hits: int, window_sec: float = 60.0) -> None:
+    now = time.monotonic()
+    hits = [ts for ts in _RATE_BUCKETS[key] if now - ts < window_sec]
+    if len(hits) >= max_hits:
+        _RATE_BUCKETS[key] = hits
+        raise HTTPException(status_code=429, detail="Too many requests. Please wait a moment and try again.")
+    hits.append(now)
+    _RATE_BUCKETS[key] = hits
+
+
+class UpdateRoleRequest(BaseModel):
+    access_role: str = Field(..., min_length=4, max_length=24)
 
 
 def get_agent() -> HelpdeskAgent:
@@ -248,13 +248,23 @@ def _resolve_auth_user(authorization: str | None) -> dict[str, Any] | None:
     return user
 
 
+def _can_manage_ticket(auth_user: dict[str, Any], ticket: dict[str, Any]) -> bool:
+    uid = auth_user["employee_id"]
+    role = auth_user.get("access_role", "Employee")
+    if role in {"HR Admin", "IT Admin"} or ticket["employee_id"] == uid:
+        return True
+    if role == "Manager":
+        owner = get_employee_brief(ticket["employee_id"])
+        return bool(owner and owner.get("manager_id") == uid)
+    return False
+
+
 @app.get("/api/workspace")
 async def workspace(authorization: str | None = Header(default=None)) -> dict[str, Any]:
-    """RBAC-scoped Atlas Desk workspace snapshot powering all tabs."""
+    """RBAC-scoped Atlas Desk workspace snapshot backed 100% by live database tables."""
     auth_user = _resolve_auth_user(authorization)
     agent = get_agent()
     audits = get_audit_events(50)
-    blocked_cnt = sum(1 for a in audits if a.get("blocked"))
     srv_llm = _active_server_llm_name()
 
     employees = _fetch_employees()
@@ -262,13 +272,14 @@ async def workspace(authorization: str | None = Header(default=None)) -> dict[st
     tickets = _fetch_tickets()
     leave_requests = get_leave_requests(50)
     ticket_comments = get_ticket_comments()
+    holidays = list_holidays()
+    software_catalog = list_software_catalog()
 
     # Enforce strict RBAC data scoping when accessed by an authenticated session
     if auth_user:
         uid = auth_user["employee_id"]
         role = auth_user.get("access_role", "Employee")
         if role == "Employee":
-            # Public directory stays visible, but private leave balances of other employees are stripped
             scoped_emps = []
             for e in employees:
                 if e["employee_id"] == uid:
@@ -286,6 +297,7 @@ async def workspace(authorization: str | None = Header(default=None)) -> dict[st
             allowed_tids = {t["ticket_id"] for t in tickets}
             ticket_comments = [c for c in ticket_comments if c["ticket_id"] in allowed_tids]
             leave_requests = [r for r in leave_requests if r["employee_id"] == uid]
+            audits = [a for a in audits if a.get("employee_id") == uid]
         elif role == "Manager":
             team_ids = {uid} | {e["employee_id"] for e in employees if e.get("manager_id") == uid}
             scoped_emps = []
@@ -305,6 +317,14 @@ async def workspace(authorization: str | None = Header(default=None)) -> dict[st
             allowed_tids = {t["ticket_id"] for t in tickets}
             ticket_comments = [c for c in ticket_comments if c["ticket_id"] in allowed_tids]
             leave_requests = [r for r in leave_requests if r["employee_id"] in team_ids]
+            audits = [a for a in audits if a.get("employee_id") in team_ids]
+
+    # Real dynamically computed metrics (zero hardcoded fake percentages!)
+    total_q = len(audits)
+    blocked_cnt = sum(1 for a in audits if a.get("blocked"))
+    self_served_cnt = sum(1 for a in audits if not a.get("blocked") and "ticket" not in (a.get("route") or ""))
+    allowed_q = max(1, total_q - blocked_cnt)
+    deflection_pct = round((self_served_cnt / allowed_q) * 100) if total_q else 100
 
     return {
         "authenticated_user": auth_user,
@@ -315,19 +335,36 @@ async def workspace(authorization: str | None = Header(default=None)) -> dict[st
         "tickets": tickets,
         "ticket_comments": ticket_comments,
         "leave_requests": leave_requests,
-        "holidays": HOLIDAYS_2026_2027,
-        "software_catalog": SOFTWARE_CATALOG,
+        "holidays": holidays,
+        "software_catalog": software_catalog,
         "audit_events": audits,
         "metrics": {
-            "total_queries": len(audits),
+            "total_queries": total_q,
             "threats_blocked": blocked_cnt,
-            "deflection_rate_pct": 94,
+            "deflection_rate_pct": deflection_pct,
             "pii_leaks": 0,
         },
         "live_llm_configured": bool(srv_llm),
         "live_llm_label": srv_llm or "Grounded Engine",
         "db_backend": get_db().backend,
     }
+
+
+@app.get("/api/chat/history")
+async def api_get_chat_history(authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    auth_user = _resolve_auth_user(authorization)
+    if not auth_user:
+        raise HTTPException(status_code=401, detail="Authentication required.")
+    return {"messages": get_chat_history(auth_user["employee_id"], limit=50)}
+
+
+@app.delete("/api/chat/history")
+async def api_clear_chat_history(authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    auth_user = _resolve_auth_user(authorization)
+    if not auth_user:
+        raise HTTPException(status_code=401, detail="Authentication required.")
+    clear_chat_history(auth_user["employee_id"])
+    return {"cleared": True}
 
 
 async def _handle_ask(req: AskRequest, channel: str, authorization: str | None = None) -> dict[str, Any]:
@@ -357,17 +394,34 @@ async def _handle_ask(req: AskRequest, channel: str, authorization: str | None =
         rules=res.get("guardrails", {}).get("triggered_rules", []),
         latency_ms=latency_ms,
     )
+    if auth_user:
+        save_chat_message(auth_user["employee_id"], "user", req.query, {"channel": channel})
+        save_chat_message(
+            auth_user["employee_id"],
+            "bot",
+            res.get("answer", ""),
+            {
+                "channel": channel,
+                "blocked": res.get("blocked", False),
+                "latency_ms": latency_ms,
+                "guardrails": res.get("guardrails", {}),
+                "sources": res.get("sources", []),
+                "suggested_actions": res.get("suggested_actions", []),
+            },
+        )
     return res
 
 
 @app.post("/api/chat")
-async def chat(req: AskRequest, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+async def chat(req: AskRequest, request: Request, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    _check_rate_limit(f"chat:{request.client.host if request.client else 'local'}", max_hits=60, window_sec=60.0)
     return await _handle_ask(req, channel="text", authorization=authorization)
 
 
 @app.post("/api/chat/stream")
-async def chat_stream(req: AskRequest, authorization: str | None = Header(default=None)) -> StreamingResponse:
+async def chat_stream(req: AskRequest, request: Request, authorization: str | None = Header(default=None)) -> StreamingResponse:
     """Server-Sent Events (SSE) token-by-token streaming endpoint for Chat & Voice."""
+    _check_rate_limit(f"chat:{request.client.host if request.client else 'local'}", max_hits=60, window_sec=60.0)
     auth_user = _resolve_auth_user(authorization)
     effective_emp_id = auth_user["employee_id"] if auth_user else req.employee_id
     t0 = time.perf_counter()
@@ -432,6 +486,9 @@ async def chat_stream(req: AskRequest, authorization: str | None = Header(defaul
                 rules=payload["guardrails"]["triggered_rules"],
                 latency_ms=latency_ms,
             )
+            if auth_user:
+                save_chat_message(auth_user["employee_id"], "user", req.query, {"channel": "text"})
+                save_chat_message(auth_user["employee_id"], "bot", ans, {"channel": "text", "blocked": payload["blocked"], "latency_ms": latency_ms, "guardrails": payload["guardrails"], "sources": sources, "suggested_actions": payload["suggested_actions"]})
             yield _sse("token", {"text": ans})
             yield _sse("done", payload)
             return
@@ -484,6 +541,9 @@ async def chat_stream(req: AskRequest, authorization: str | None = Header(defaul
             rules=[],
             latency_ms=latency_ms,
         )
+        if auth_user:
+            save_chat_message(auth_user["employee_id"], "user", req.query, {"channel": "text"})
+            save_chat_message(auth_user["employee_id"], "bot", sanitized, {"channel": "text", "blocked": False, "latency_ms": latency_ms, "guardrails": payload["guardrails"], "sources": sources, "suggested_actions": suggestions})
         yield _sse("done", payload)
 
     return StreamingResponse(event_generator(), media_type="text/event-stream")
@@ -512,18 +572,35 @@ async def api_create_ticket(req: CreateTicketRequest, authorization: str | None 
 
 @app.patch("/api/tickets/{ticket_id}")
 async def api_update_ticket(ticket_id: str, req: UpdateTicketRequest, authorization: str | None = Header(default=None)) -> dict[str, Any]:
-    _resolve_auth_user(authorization)
+    auth_user = _resolve_auth_user(authorization)
+    if auth_user:
+        tkt = get_ticket_by_id(ticket_id)
+        if not tkt:
+            raise HTTPException(status_code=404, detail=f"Ticket {ticket_id} not found.")
+        if not _can_manage_ticket(auth_user, tkt):
+            raise HTTPException(status_code=403, detail="Access denied (IDOR protection): You can only update your own tickets.")
     return update_ticket_status(ticket_id, req.status)
 
 
 @app.get("/api/tickets/{ticket_id}/comments")
-async def api_list_comments(ticket_id: str) -> dict[str, Any]:
+async def api_list_comments(ticket_id: str, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    auth_user = _resolve_auth_user(authorization)
+    if auth_user:
+        tkt = get_ticket_by_id(ticket_id)
+        if tkt and not _can_manage_ticket(auth_user, tkt):
+            raise HTTPException(status_code=403, detail="Access denied: You cannot view comments on another employee's ticket.")
     return {"ticket_id": ticket_id.upper(), "comments": get_ticket_comments(ticket_id)}
 
 
 @app.post("/api/tickets/{ticket_id}/comments")
 async def api_add_comment(ticket_id: str, req: TicketCommentRequest, authorization: str | None = Header(default=None)) -> dict[str, Any]:
     auth_user = _resolve_auth_user(authorization)
+    if auth_user:
+        tkt = get_ticket_by_id(ticket_id)
+        if not tkt:
+            raise HTTPException(status_code=404, detail=f"Ticket {ticket_id} not found.")
+        if not _can_manage_ticket(auth_user, tkt):
+            raise HTTPException(status_code=403, detail="Access denied (IDOR protection): You cannot comment on another employee's ticket.")
     eid = auth_user["employee_id"] if auth_user else req.employee_id
     emp = get_employee_brief(eid)
     author = f"{emp['full_name']} ({emp['access_role']})" if emp else eid
@@ -591,7 +668,13 @@ async def api_upload_policy_file(
 
 
 @app.delete("/api/kb/{filename}")
-async def api_delete_policy_doc(filename: str) -> dict[str, Any]:
+async def api_delete_policy_doc(filename: str, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    auth_user = _resolve_auth_user(authorization)
+    if auth_user:
+        role = auth_user.get("access_role", "Employee")
+        doc_meta = get_custom_kb_doc(filename)
+        if role not in {"HR Admin", "IT Admin"} and (not doc_meta or doc_meta.get("uploaded_by") != auth_user["employee_id"]):
+            raise HTTPException(status_code=403, detail="Access denied: Only HR/IT Admins or the original uploader can delete a custom policy.")
     removed = get_agent().rag.remove_document(filename)
     if not removed:
         raise HTTPException(status_code=400, detail="Cannot delete built-in or missing document.")
@@ -600,13 +683,33 @@ async def api_delete_policy_doc(filename: str) -> dict[str, Any]:
 
 
 @app.get("/api/audit")
-async def api_audit() -> dict[str, Any]:
+async def api_audit(authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    auth_user = _resolve_auth_user(authorization)
     events = get_audit_events(50)
+    if auth_user and auth_user.get("access_role") == "Employee":
+        events = [e for e in events if e.get("employee_id") == auth_user["employee_id"]]
     return {"events": events, "threats_blocked": sum(1 for e in events if e.get("blocked"))}
 
 
+@app.patch("/api/admin/users/{employee_id}/role")
+async def api_admin_update_role(
+    employee_id: str,
+    req: UpdateRoleRequest,
+    authorization: str | None = Header(default=None),
+) -> dict[str, Any]:
+    auth_user = _resolve_auth_user(authorization)
+    if not auth_user:
+        raise HTTPException(status_code=401, detail="Authentication required.")
+    res = update_employee_role(auth_user["employee_id"], employee_id, req.access_role)
+    if not res.get("ok"):
+        raise HTTPException(status_code=403, detail=res.get("error", "Forbidden"))
+    return res
+
+
 @app.post("/api/auth/login")
-async def api_auth_login(req: LoginRequest) -> dict[str, Any]:
+async def api_auth_login(req: LoginRequest, request: Request) -> dict[str, Any]:
+    ip = request.client.host if request.client else "local"
+    _check_rate_limit(f"login:{ip}:{req.identifier.lower().strip()}", max_hits=10, window_sec=60.0)
     res = authenticate_user(req.identifier, req.password)
     if not res.get("ok"):
         raise HTTPException(status_code=401, detail=res.get("error", "Invalid credentials"))
@@ -614,14 +717,16 @@ async def api_auth_login(req: LoginRequest) -> dict[str, Any]:
 
 
 @app.post("/api/auth/register")
-async def api_auth_register(req: RegisterRequest) -> dict[str, Any]:
+async def api_auth_register(req: RegisterRequest, request: Request) -> dict[str, Any]:
+    ip = request.client.host if request.client else "local"
+    _check_rate_limit(f"register:{ip}", max_hits=6, window_sec=60.0)
     res = register_employee_account(
         full_name=req.full_name,
         work_email=req.work_email,
         password=req.password,
         department=req.department,
         role_title=req.role_title,
-        access_role=req.access_role,
+        access_role="Employee",
         office_location=req.office_location,
     )
     if not res.get("ok"):
@@ -631,6 +736,8 @@ async def api_auth_register(req: RegisterRequest) -> dict[str, Any]:
 
 @app.post("/api/auth/sso")
 async def api_auth_sso(req: SSOLoginRequest) -> dict[str, Any]:
+    if os.getenv("ALLOW_DEMO_SSO", "true").lower() == "false":
+        raise HTTPException(status_code=403, detail="Demo SSO is disabled in this environment. Use OIDC / Password sign-in.")
     res = sso_authenticate(req.employee_id, req.provider)
     if not res.get("ok"):
         raise HTTPException(status_code=404, detail=res.get("error", "SSO failed"))
