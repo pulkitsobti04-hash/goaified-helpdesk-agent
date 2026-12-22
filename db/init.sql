@@ -121,6 +121,36 @@ CREATE TABLE IF NOT EXISTS chat_messages (
     created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS tool_policies (
+    tool_name VARCHAR(64) PRIMARY KEY,
+    display_name VARCHAR(120) NOT NULL,
+    category VARCHAR(32) NOT NULL,
+    policy_mode VARCHAR(24) NOT NULL DEFAULT 'ALLOW',
+    updated_by VARCHAR(120) NOT NULL DEFAULT 'System',
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS knowledge_gaps (
+    gap_id VARCHAR(24) PRIMARY KEY,
+    query_text TEXT NOT NULL,
+    employee_id VARCHAR(16) NOT NULL,
+    language VARCHAR(16) NOT NULL DEFAULT 'en',
+    status VARCHAR(24) NOT NULL DEFAULT 'Open',
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS offboarding_logs (
+    offboard_id VARCHAR(24) PRIMARY KEY,
+    employee_id VARCHAR(16) NOT NULL REFERENCES employees(employee_id),
+    full_name VARCHAR(120) NOT NULL,
+    executed_by VARCHAR(160) NOT NULL,
+    assets_flagged INT NOT NULL DEFAULT 0,
+    licenses_reclaimed INT NOT NULL DEFAULT 0,
+    annual_savings_inr INT NOT NULL DEFAULT 0,
+    recovery_ticket_id VARCHAR(24),
+    created_at TEXT NOT NULL
+);
+
 INSERT INTO employees (
     employee_id, full_name, department, role_title, access_role, office_location, manager_id, manager_name,
     annual_leave_total, annual_leave_used, sick_leave_total, sick_leave_used,

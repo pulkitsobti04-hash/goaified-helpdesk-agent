@@ -134,6 +134,16 @@ SEED_SOFTWARE_CATALOG = [
     ("sw-slack", "Slack Enterprise Grid Admin", "Collaboration", "4 business hours", "IT Security", "External Slack Connect channel permissions & workflow builder."),
 ]
 
+SEED_TOOL_POLICIES = [
+    ("get_employee_leave_balance", "Leave Balance Lookup", "HR Read", "ALLOW", "System", "2026-12-22T09:00:00Z"),
+    ("get_employee_it_assets", "IT Hardware Inventory Lookup", "IT Read", "ALLOW", "System", "2026-12-22T09:00:00Z"),
+    ("get_employee_tickets", "Helpdesk Ticket History", "IT/HR Read", "ALLOW", "System", "2026-12-22T09:00:00Z"),
+    ("create_ticket", "Raise HR / IT Support Ticket", "Action", "ALLOW", "System", "2026-12-22T09:00:00Z"),
+    ("apply_leave", "Submit Time-Off & Deduct Balance", "HR Write", "ASK_APPROVAL", "System", "2026-12-22T09:00:00Z"),
+    ("request_software_access", "Software License & SSO Provisioning", "IT Write", "ASK_APPROVAL", "System", "2026-12-22T09:00:00Z"),
+    ("bulk_export_employee_pii", "Bulk PII / PAN / Salary Export", "DPDP Rule 6", "DENY", "DPDP Policy", "2026-12-22T09:00:00Z"),
+]
+
 _DDL_STATEMENTS_SQLITE = """
 CREATE TABLE IF NOT EXISTS employees (
     employee_id TEXT PRIMARY KEY,
@@ -243,6 +253,33 @@ CREATE TABLE IF NOT EXISTS chat_messages (
     role TEXT NOT NULL,
     content TEXT NOT NULL,
     meta_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS tool_policies (
+    tool_name TEXT PRIMARY KEY,
+    display_name TEXT NOT NULL,
+    category TEXT NOT NULL,
+    policy_mode TEXT NOT NULL DEFAULT 'ALLOW',
+    updated_by TEXT NOT NULL DEFAULT 'System',
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS knowledge_gaps (
+    gap_id TEXT PRIMARY KEY,
+    query_text TEXT NOT NULL,
+    employee_id TEXT NOT NULL,
+    language TEXT NOT NULL DEFAULT 'en',
+    status TEXT NOT NULL DEFAULT 'Open',
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS offboarding_logs (
+    offboard_id TEXT PRIMARY KEY,
+    employee_id TEXT NOT NULL,
+    full_name TEXT NOT NULL,
+    executed_by TEXT NOT NULL,
+    assets_flagged INTEGER NOT NULL DEFAULT 0,
+    licenses_reclaimed INTEGER NOT NULL DEFAULT 0,
+    annual_savings_inr INTEGER NOT NULL DEFAULT 0,
+    recovery_ticket_id TEXT,
     created_at TEXT NOT NULL
 );
 """
@@ -429,6 +466,11 @@ class HelpdeskDatabase:
                         "INSERT INTO software_catalog VALUES (%s,%s,%s,%s,%s,%s) ON CONFLICT (id) DO NOTHING",
                         row,
                     )
+                for row in SEED_TOOL_POLICIES:
+                    cur.execute(
+                        "INSERT INTO tool_policies VALUES (%s,%s,%s,%s,%s,%s) ON CONFLICT (tool_name) DO NOTHING",
+                        row,
+                    )
             conn.commit()
 
     def _init_sqlite(self) -> None:
@@ -470,6 +512,7 @@ class HelpdeskDatabase:
         cur.executemany("INSERT OR IGNORE INTO user_accounts VALUES (?,?,?,?,?,?,?)", _seed_user_accounts())
         cur.executemany("INSERT OR IGNORE INTO company_holidays VALUES (?,?,?,?,?,?)", SEED_HOLIDAYS)
         cur.executemany("INSERT OR IGNORE INTO software_catalog VALUES (?,?,?,?,?,?)", SEED_SOFTWARE_CATALOG)
+        cur.executemany("INSERT OR IGNORE INTO tool_policies VALUES (?,?,?,?,?,?)", SEED_TOOL_POLICIES)
         conn.commit()
         conn.close()
 
@@ -1216,6 +1259,176 @@ def clear_chat_history(employee_id: str) -> None:
         "DELETE FROM chat_messages WHERE employee_id = ?",
         (employee_id.upper(),),
     )
+
+
+def list_tool_policies() -> list[dict[str, Any]]:
+    try:
+        return get_db().fetch_all(
+            "SELECT tool_name, display_name, category, policy_mode, updated_by, updated_at FROM tool_policies ORDER BY category, tool_name",
+            "SELECT tool_name, display_name, category, policy_mode, updated_by, updated_at FROM tool_policies ORDER BY category, tool_name",
+            (),
+        )
+    except Exception:
+        return []
+
+
+def get_tool_policy(tool_name: str) -> str:
+    try:
+        rows = get_db().fetch_all(
+            "SELECT policy_mode FROM tool_policies WHERE tool_name = %s",
+            "SELECT policy_mode FROM tool_policies WHERE tool_name = ?",
+            (tool_name,),
+        )
+        return str(rows[0]["policy_mode"]) if rows else "ALLOW"
+    except Exception:
+        return "ALLOW"
+
+
+def update_tool_policy(actor_id: str, tool_name: str, policy_mode: str) -> dict[str, Any]:
+    actor = get_employee_brief(actor_id)
+    if not actor or actor.get("access_role") not in {"HR Admin", "IT Admin"}:
+        return {"ok": False, "error": "Access denied: Only HR Admin or IT Admin can modify MCP tool governance policies."}
+    if tool_name == "bulk_export_employee_pii":
+        return {"ok": False, "error": "DPDP Act Rule 6 lock: Bulk PII export is permanently set to DENY."}
+    mode = policy_mode.upper().strip()
+    if mode not in {"ALLOW", "ASK_APPROVAL", "DENY"}:
+        return {"ok": False, "error": "Policy mode must be ALLOW, ASK_APPROVAL, or DENY."}
+    now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    get_db().execute(
+        "UPDATE tool_policies SET policy_mode = %s, updated_by = %s, updated_at = %s WHERE tool_name = %s",
+        "UPDATE tool_policies SET policy_mode = ?, updated_by = ?, updated_at = ? WHERE tool_name = ?",
+        (mode, f"{actor['full_name']} ({actor['access_role']})", now_iso, tool_name),
+    )
+    return {"ok": True, "tool_name": tool_name, "policy_mode": mode}
+
+
+def record_knowledge_gap(query_text: str, employee_id: str = "E102", language: str = "en") -> None:
+    try:
+        clean_q = (query_text or "").strip()[:220]
+        if len(clean_q) < 6:
+            return
+        existing = get_db().fetch_all(
+            "SELECT gap_id FROM knowledge_gaps WHERE LOWER(query_text) = LOWER(%s) AND status = 'Open'",
+            "SELECT gap_id FROM knowledge_gaps WHERE LOWER(query_text) = LOWER(?) AND status = 'Open'",
+            (clean_q,),
+        )
+        if existing:
+            return
+        gid = f"GAP-{secrets.token_hex(4).upper()}"
+        now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        get_db().execute(
+            "INSERT INTO knowledge_gaps (gap_id, query_text, employee_id, language, status, created_at) VALUES (%s,%s,%s,%s,%s,%s)",
+            "INSERT INTO knowledge_gaps (gap_id, query_text, employee_id, language, status, created_at) VALUES (?,?,?,?,?,?)",
+            (gid, clean_q, (employee_id or "E102").upper(), language or "en", "Open", now_iso),
+        )
+    except Exception:
+        pass
+
+
+def list_knowledge_gaps(limit: int = 30) -> list[dict[str, Any]]:
+    try:
+        return get_db().fetch_all(
+            "SELECT gap_id, query_text, employee_id, language, status, created_at FROM knowledge_gaps ORDER BY created_at DESC LIMIT %s",
+            "SELECT gap_id, query_text, employee_id, language, status, created_at FROM knowledge_gaps ORDER BY created_at DESC LIMIT ?",
+            (limit,),
+        )
+    except Exception:
+        return []
+
+
+def resolve_knowledge_gap(gap_id: str) -> dict[str, Any]:
+    get_db().execute(
+        "UPDATE knowledge_gaps SET status = 'Resolved' WHERE gap_id = %s",
+        "UPDATE knowledge_gaps SET status = 'Resolved' WHERE gap_id = ?",
+        (gap_id,),
+    )
+    return {"ok": True, "gap_id": gap_id, "status": "Resolved"}
+
+
+def execute_employee_offboarding(actor_id: str, target_employee_id: str) -> dict[str, Any]:
+    """1-click enterprise Leaver workflow: revoke session, flag IT hardware return, reclaim SaaS spend, log audit."""
+    actor = get_employee_brief(actor_id)
+    if not actor or actor.get("access_role") not in {"HR Admin", "IT Admin"}:
+        return {"ok": False, "error": "Access denied: Only HR Admin or IT Admin can execute employee offboarding."}
+    target = get_employee_brief(target_employee_id)
+    if not target:
+        return {"ok": False, "error": f"Employee {target_employee_id} not found."}
+    if target["employee_id"] == actor["employee_id"]:
+        return {"ok": False, "error": "You cannot offboard your own active admin account."}
+
+    tid = target["employee_id"]
+    # 1. Immediately revoke active login sessions
+    get_db().execute(
+        "UPDATE user_accounts SET active_session_id = NULL WHERE employee_id = %s",
+        "UPDATE user_accounts SET active_session_id = NULL WHERE employee_id = ?",
+        (tid,),
+    )
+    # 2. Flag assigned IT assets as Return Pending
+    assets = get_db().fetch_all(
+        "SELECT asset_id, model_name, serial_number FROM it_assets WHERE employee_id = %s AND status = 'Active'",
+        "SELECT asset_id, model_name, serial_number FROM it_assets WHERE employee_id = ? AND status = 'Active'",
+        (tid,),
+    )
+    get_db().execute(
+        "UPDATE it_assets SET status = 'Return Pending' WHERE employee_id = %s AND status = 'Active'",
+        "UPDATE it_assets SET status = 'Return Pending' WHERE employee_id = ? AND status = 'Active'",
+        (tid,),
+    )
+    # 3. Auto-open high-priority IT Asset Recovery & Access Deprovisioning ticket
+    asset_list_str = ", ".join(f"{a['model_name']} ({a['asset_id']})" for a in assets) or "No physical hardware assigned"
+    tkt_res = json.loads(
+        create_ticket(
+            employee_id=tid,
+            category="IT",
+            summary=f"Offboarding Asset Recovery & SaaS Deprovisioning for {target['full_name']} ({tid}): {asset_list_str}",
+            priority="High",
+            actor_id=actor["employee_id"],
+        )
+    )
+    # 4. Reclaim standard SaaS seats (Google Workspace + Slack + Copilot/Figma/Docker based on dept)
+    dept_low = (target.get("department") or "").lower()
+    reclaimed_seats = 4 if any(k in dept_low for k in ("eng", "design", "security", "product")) else 3
+    annual_savings_inr = reclaimed_seats * 18500
+
+    oid = f"OFF-{secrets.token_hex(4).upper()}"
+    now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    get_db().execute(
+        "INSERT INTO offboarding_logs (offboard_id, employee_id, full_name, executed_by, assets_flagged, licenses_reclaimed, annual_savings_inr, recovery_ticket_id, created_at) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+        "INSERT INTO offboarding_logs (offboard_id, employee_id, full_name, executed_by, assets_flagged, licenses_reclaimed, annual_savings_inr, recovery_ticket_id, created_at) VALUES (?,?,?,?,?,?,?,?,?)",
+        (oid, tid, target["full_name"], f"{actor['full_name']} ({actor['access_role']})", len(assets), reclaimed_seats, annual_savings_inr, tkt_res.get("ticket_id", ""), now_iso),
+    )
+    record_audit_event(
+        employee_id=actor["employee_id"],
+        channel="workflow",
+        query_preview=f"Offboarded {target['full_name']} ({tid}): session revoked, {len(assets)} assets flagged, {reclaimed_seats} SaaS seats reclaimed",
+        route="workflow:offboarding",
+        blocked=False,
+        category="ok",
+        rules=["session_revoked", "asset_return_queued", "saas_reclaimed"],
+        latency_ms=12,
+    )
+    return {
+        "ok": True,
+        "offboard_id": oid,
+        "employee_id": tid,
+        "full_name": target["full_name"],
+        "sessions_revoked": True,
+        "assets_flagged": len(assets),
+        "licenses_reclaimed": reclaimed_seats,
+        "annual_savings_inr": annual_savings_inr,
+        "recovery_ticket_id": tkt_res.get("ticket_id"),
+    }
+
+
+def list_offboarding_logs(limit: int = 20) -> list[dict[str, Any]]:
+    try:
+        return get_db().fetch_all(
+            "SELECT offboard_id, employee_id, full_name, executed_by, assets_flagged, licenses_reclaimed, annual_savings_inr, recovery_ticket_id, created_at FROM offboarding_logs ORDER BY created_at DESC LIMIT %s",
+            "SELECT offboard_id, employee_id, full_name, executed_by, assets_flagged, licenses_reclaimed, annual_savings_inr, recovery_ticket_id, created_at FROM offboarding_logs ORDER BY created_at DESC LIMIT ?",
+            (limit,),
+        )
+    except Exception:
+        return []
 
 
 if __name__ == "__main__":

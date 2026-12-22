@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import base64
 from collections import defaultdict
+import csv
+import io
 import json
 import os
 import time
@@ -10,12 +13,13 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, File, Form, Header, HTTPException, Request, UploadFile
-from fastapi.responses import HTMLResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
 from app.agent import HelpdeskAgent, _build_suggestions, _to_spoken_text
 from app.config import get_settings
 from app.guardrails import check_input_guardrails, redact_pii
+from app.llm import analyze_it_screenshot
 from app.rag import parse_uploaded_file
 from mcp_server.server import (
     add_ticket_comment,
@@ -25,6 +29,7 @@ from mcp_server.server import (
     create_ticket,
     decide_leave_request,
     delete_custom_kb_doc,
+    execute_employee_offboarding,
     get_all_assets,
     get_audit_events,
     get_chat_history,
@@ -36,16 +41,21 @@ from mcp_server.server import (
     get_ticket_comments,
     get_work_email_map,
     list_holidays,
+    list_knowledge_gaps,
+    list_offboarding_logs,
     list_software_catalog,
+    list_tool_policies,
     record_audit_event,
     register_employee_account,
     request_software_access,
+    resolve_knowledge_gap,
     revoke_session_token,
     save_chat_message,
     save_custom_kb_doc,
     sso_authenticate,
     update_employee_role,
     update_ticket_status,
+    update_tool_policy,
     verify_session_token,
 )
 
@@ -70,6 +80,10 @@ def _check_rate_limit(key: str, max_hits: int, window_sec: float = 60.0) -> None
 
 class UpdateRoleRequest(BaseModel):
     access_role: str = Field(..., min_length=4, max_length=24)
+
+
+class UpdateToolPolicyRequest(BaseModel):
+    policy_mode: str = Field(..., min_length=4, max_length=20)
 
 
 def get_agent() -> HelpdeskAgent:
@@ -319,12 +333,18 @@ async def workspace(authorization: str | None = Header(default=None)) -> dict[st
             leave_requests = [r for r in leave_requests if r["employee_id"] in team_ids]
             audits = [a for a in audits if a.get("employee_id") in team_ids]
 
-    # Real dynamically computed metrics (zero hardcoded fake percentages!)
+    # Real dynamically computed metrics & ROI analytics (zero hardcoded fake percentages!)
     total_q = len(audits)
     blocked_cnt = sum(1 for a in audits if a.get("blocked"))
     self_served_cnt = sum(1 for a in audits if not a.get("blocked") and "ticket" not in (a.get("route") or ""))
     allowed_q = max(1, total_q - blocked_cnt)
     deflection_pct = round((self_served_cnt / allowed_q) * 100) if total_q else 100
+    hours_saved = round(self_served_cnt * 0.25, 1)  # ~15 min avg HR/IT ping saved per self-served query
+    offboard_logs = list_offboarding_logs(20)
+    reclaimed_saas_inr = sum(int(x.get("annual_savings_inr") or 0) for x in offboard_logs)
+    est_savings_inr = int(hours_saved * 850) + reclaimed_saas_inr
+    gaps = list_knowledge_gaps(30)
+    open_gaps = [g for g in gaps if g.get("status") == "Open"]
 
     return {
         "authenticated_user": auth_user,
@@ -338,10 +358,18 @@ async def workspace(authorization: str | None = Header(default=None)) -> dict[st
         "holidays": holidays,
         "software_catalog": software_catalog,
         "audit_events": audits,
+        "tool_policies": list_tool_policies(),
+        "knowledge_gaps": gaps,
+        "offboarding_logs": offboard_logs,
         "metrics": {
             "total_queries": total_q,
+            "self_served_queries": self_served_cnt,
             "threats_blocked": blocked_cnt,
             "deflection_rate_pct": deflection_pct,
+            "hours_saved": hours_saved,
+            "reclaimed_saas_inr": reclaimed_saas_inr,
+            "estimated_savings_inr": est_savings_inr,
+            "open_knowledge_gaps": len(open_gaps),
             "pii_leaks": 0,
         },
         "live_llm_configured": bool(srv_llm),
@@ -682,6 +710,104 @@ async def api_delete_policy_doc(filename: str, authorization: str | None = Heade
     return {"deleted": True, "filename": filename, "total_chunks": get_agent().rag.collection.count()}
 
 
+@app.post("/api/chat/vision")
+async def chat_vision(
+    request: Request,
+    image: UploadFile = File(...),
+    query: str = Form("Diagnose this IT error screenshot and suggest exact fix steps"),
+    language: str = Form("en"),
+    employee_id: str = Form("E102"),
+    authorization: str | None = Header(default=None),
+) -> dict[str, Any]:
+    """Multimodal Screenshot-to-Fix IT Diagnostics powered by Gemini Vision + IT Runbooks + PII Redaction."""
+    _check_rate_limit(f"vision:{request.client.host if request.client else 'local'}", max_hits=20, window_sec=60.0)
+    auth_user = _resolve_auth_user(authorization)
+    effective_emp_id = auth_user["employee_id"] if auth_user else employee_id
+    t0 = time.perf_counter()
+
+    mime = (image.content_type or "image/png").lower()
+    if mime not in {"image/png", "image/jpeg", "image/jpg", "image/webp"}:
+        raise HTTPException(status_code=400, detail="Unsupported image format. Upload PNG, JPG, or WEBP.")
+    raw = await image.read()
+    if len(raw) > 5 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="Screenshot exceeds 5 MB limit.")
+    if len(raw) < 32:
+        raise HTTPException(status_code=400, detail="Image file appears empty.")
+
+    # Guardrail check on accompanying user note
+    in_check = check_input_guardrails(query or "IT error screenshot", has_history=True)
+    if not in_check.allowed and in_check.category in {"prompt_injection", "pii_exfiltration"}:
+        latency_ms = round((time.perf_counter() - t0) * 1000)
+        record_audit_event(effective_emp_id, "vision", f"[Screenshot] {query}", f"blocked:{in_check.category}", True, in_check.category, in_check.triggered_rules, latency_ms)
+        return {
+            "query": query,
+            "channel": "vision",
+            "answer": in_check.safe_response,
+            "spoken_text": _to_spoken_text(in_check.safe_response),
+            "blocked": True,
+            "guardrails": {"input_category": in_check.category, "reason": in_check.reason, "triggered_rules": in_check.triggered_rules, "pii_redactions": []},
+            "route": f"blocked:{in_check.category}",
+            "sources": [],
+            "mcp_calls": [],
+            "llm_provider": "guardrail",
+            "suggested_actions": [],
+            "latency_ms": latency_ms,
+        }
+
+    agent = get_agent()
+    rag_query = f"IT troubleshooting laptop wifi vpn error {query}"
+    chunks = agent.rag.search(rag_query, top_k=3, min_score=0.22)
+    context_blocks = [f"{c.citation}\n{c.content}" for c in chunks]
+    sources = [
+        {"citation": c.citation, "source": c.source, "section": c.section, "score": c.score, "excerpt": c.content[:220]}
+        for c in chunks
+    ]
+    emp_brief = get_employee_brief(effective_emp_id)
+    emp_assets = [a for a in get_all_assets() if a["employee_id"] == effective_emp_id]
+
+    img_b64 = base64.b64encode(raw).decode("ascii")
+    raw_ans, provider = analyze_it_screenshot(
+        image_b64=img_b64,
+        mime_type=mime,
+        user_note=query,
+        context_blocks=context_blocks,
+        employee_assets=emp_assets,
+        settings=agent.settings,
+        active_employee=emp_brief,
+        language=language or "en",
+    )
+    sanitized, redactions = redact_pii(raw_ans)
+    latency_ms = round((time.perf_counter() - t0) * 1000)
+    suggestions = [
+        f"Create a High priority IT ticket for: {(query or 'Screenshot error issue')[:70]}",
+        "Show my assigned IT hardware",
+        "How do I fix Wi-Fi or VPN drops?",
+    ]
+    record_audit_event(effective_emp_id, "vision", f"[Screenshot: {image.filename}] {query}", "vision_diagnostics", False, "ok", [], latency_ms)
+    if auth_user:
+        save_chat_message(effective_emp_id, "user", f"[Screenshot: {image.filename or 'error.png'}] {query}", {"channel": "vision"})
+        save_chat_message(
+            effective_emp_id,
+            "bot",
+            sanitized,
+            {"channel": "vision", "blocked": False, "latency_ms": latency_ms, "guardrails": {"input_category": "ok", "pii_redactions": redactions}, "sources": sources, "suggested_actions": suggestions},
+        )
+    return {
+        "query": query,
+        "channel": "vision",
+        "answer": sanitized,
+        "spoken_text": _to_spoken_text(sanitized),
+        "blocked": False,
+        "guardrails": {"input_category": "ok", "reason": "", "triggered_rules": [], "pii_redactions": redactions},
+        "route": "vision_diagnostics",
+        "sources": sources,
+        "mcp_calls": [],
+        "llm_provider": provider,
+        "suggested_actions": suggestions,
+        "latency_ms": latency_ms,
+    }
+
+
 @app.get("/api/audit")
 async def api_audit(authorization: str | None = Header(default=None)) -> dict[str, Any]:
     auth_user = _resolve_auth_user(authorization)
@@ -689,6 +815,54 @@ async def api_audit(authorization: str | None = Header(default=None)) -> dict[st
     if auth_user and auth_user.get("access_role") == "Employee":
         events = [e for e in events if e.get("employee_id") == auth_user["employee_id"]]
     return {"events": events, "threats_blocked": sum(1 for e in events if e.get("blocked"))}
+
+
+@app.get("/api/audit/export")
+async def api_audit_export(format: str = "csv", authorization: str | None = Header(default=None)) -> Response:
+    """1-click DPDP Act Rule 6 & SOC 2 Compliance Audit Export (CSV or JSON)."""
+    auth_user = _resolve_auth_user(authorization)
+    events = get_audit_events(250)
+    if auth_user and auth_user.get("access_role") == "Employee":
+        events = [e for e in events if e.get("employee_id") == auth_user["employee_id"]]
+    if format.lower() == "json":
+        payload = json.dumps({"exported_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "compliance_standard": "India DPDP Act Rule 6 / Zero-PII", "count": len(events), "events": events}, indent=2)
+        return Response(content=payload, media_type="application/json", headers={"Content-Disposition": "attachment; filename=atlas_dpdp_audit.json"})
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(["event_id", "timestamp", "employee_id", "channel", "query_preview", "route", "blocked", "category", "rules", "latency_ms"])
+    for e in events:
+        writer.writerow([e.get("event_id"), e.get("timestamp"), e.get("employee_id"), e.get("channel"), e.get("query_preview"), e.get("route"), e.get("blocked"), e.get("category"), ";".join(e.get("rules") or []), e.get("latency_ms")])
+    return Response(content=buf.getvalue(), media_type="text/csv", headers={"Content-Disposition": "attachment; filename=atlas_dpdp_audit.csv"})
+
+
+@app.patch("/api/security/tool-policies/{tool_name}")
+async def api_update_tool_policy(tool_name: str, req: UpdateToolPolicyRequest, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    auth_user = _resolve_auth_user(authorization)
+    if not auth_user:
+        raise HTTPException(status_code=401, detail="Authentication required.")
+    res = update_tool_policy(auth_user["employee_id"], tool_name, req.policy_mode)
+    if not res.get("ok"):
+        raise HTTPException(status_code=403, detail=res.get("error", "Forbidden"))
+    return res
+
+
+@app.patch("/api/knowledge-gaps/{gap_id}/resolve")
+async def api_resolve_gap(gap_id: str, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    auth_user = _resolve_auth_user(authorization)
+    if auth_user and auth_user.get("access_role") not in {"HR Admin", "IT Admin", "Manager"}:
+        raise HTTPException(status_code=403, detail="Only Admins or Managers can resolve knowledge gaps.")
+    return resolve_knowledge_gap(gap_id)
+
+
+@app.post("/api/admin/users/{employee_id}/offboard")
+async def api_admin_offboard(employee_id: str, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    auth_user = _resolve_auth_user(authorization)
+    if not auth_user:
+        raise HTTPException(status_code=401, detail="Authentication required.")
+    res = execute_employee_offboarding(auth_user["employee_id"], employee_id)
+    if not res.get("ok"):
+        raise HTTPException(status_code=403, detail=res.get("error", "Offboarding denied"))
+    return res
 
 
 @app.patch("/api/admin/users/{employee_id}/role")

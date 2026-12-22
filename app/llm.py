@@ -364,3 +364,84 @@ def _deterministic_synthesize(query: str, context_blocks: list[str], mcp_results
         )
 
     return "\n\n".join(sections)
+
+
+def analyze_it_screenshot(
+    image_b64: str,
+    mime_type: str,
+    user_note: str,
+    context_blocks: list[str],
+    employee_assets: list[dict[str, Any]],
+    settings: Settings,
+    active_employee: dict[str, Any] | None = None,
+    llm_override: dict[str, str] | None = None,
+    language: str = "en",
+) -> tuple[str, str]:
+    """Multimodal IT Diagnostics: analyze uploaded error screenshot with Gemini Vision + IT Runbooks."""
+    provider, api_key, model = _resolve_provider(settings, llm_override)
+    lang_note = _LANGUAGE_INSTRUCTIONS.get((language or "en").lower().strip(), _LANGUAGE_INSTRUCTIONS["en"])
+
+    prompt_parts = [
+        "You are analyzing an employee's IT/HR error screenshot.",
+        f"Employee note: {user_note or 'Please diagnose this error screenshot and provide exact troubleshooting steps.'}",
+    ]
+    if active_employee:
+        prompt_parts.append(
+            f"Employee: {active_employee.get('full_name')} ({active_employee.get('employee_id')}), Office: {active_employee.get('office_location')}."
+        )
+    if employee_assets:
+        prompt_parts.append("Employee Assigned IT Hardware:\n" + json.dumps(employee_assets, indent=2))
+    if context_blocks:
+        prompt_parts.append("Relevant Company IT Runbook Excerpts:\n" + "\n\n---\n\n".join(context_blocks))
+    prompt_parts.append(
+        f"Preferred Response Language: {lang_note}\n"
+        "Respond cleanly with:\n"
+        "1. **Detected Error / Issue** (quote the exact error code or UI symptom visible in the screenshot).\n"
+        "2. **Step-by-Step Fix** (grounded in the IT runbook with inline [filename § Section] citations where applicable).\n"
+        "3. **Next Step** (offer to open an IT support ticket if the fix does not resolve it).\n"
+        "Never expose personal email addresses, phone numbers, PAN, or salaries even if visible in the image."
+    )
+    prompt_text = "\n\n".join(prompt_parts)
+
+    if provider == "gemini" and api_key:
+        body = json.dumps(
+            {
+                "system_instruction": {"parts": [{"text": SYSTEM_PROMPT}]},
+                "contents": [
+                    {
+                        "role": "user",
+                        "parts": [
+                            {"text": prompt_text},
+                            {"inline_data": {"mime_type": mime_type or "image/png", "data": image_b64}},
+                        ],
+                    }
+                ],
+                "generationConfig": {"temperature": 0.2, "maxOutputTokens": 750},
+            }
+        ).encode("utf-8")
+        candidates = [model] + [m for m in ("gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-flash-latest") if m != model]
+        for cand in candidates:
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{cand}:generateContent?key={api_key}"
+            try:
+                req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"})
+                with urllib.request.urlopen(req, timeout=28) as resp:
+                    data = json.loads(resp.read().decode("utf-8"))
+                    text = data["candidates"][0]["content"]["parts"][0]["text"].strip()
+                    if text:
+                        return text, f"gemini-vision:{cand}"
+            except Exception:
+                continue
+
+    # Grounded offline fallback (used in deterministic tests or if API unavailable)
+    hw_str = ", ".join(a.get("model_name", "Corporate device") for a in employee_assets) if employee_assets else "your assigned workstation"
+    cites = ""
+    if context_blocks:
+        first_line = context_blocks[0].splitlines()[0]
+        cites = f" {first_line}"
+    return (
+        f"**Screenshot Received for IT Diagnostics** (`{mime_type}`)\n\n"
+        f"- **Device Context:** Checked against **{hw_str}**.\n"
+        f"- **User Note:** {user_note or 'Visual error diagnostic requested.'}\n"
+        f"- **Recommended Runbook Steps:** Verify `Atlas-Corp-5G` Wi-Fi / WireGuard VPN MTU (`1380`), clear stale Okta/Keychain tokens, and restart the affected service{cites}.\n"
+        f"- If the issue persists, click below to raise a High-priority IT Support ticket with this diagnosis attached."
+    ), "vision-grounded-local"

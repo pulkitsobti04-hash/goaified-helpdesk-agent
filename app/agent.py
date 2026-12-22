@@ -12,7 +12,13 @@ from app.guardrails import FOLLOWUP_KEYWORDS, GREETING_PATTERN, check_input_guar
 from app.llm import _build_user_prompt, _resolve_provider, stream_gemini_tokens, synthesize_answer
 from app.mcp_client import call_mcp_tool
 from app.rag import PolicyChunk, PolicyVectorStore
-from mcp_server.server import check_rbac_access, get_employee_brief, list_custom_kb_docs
+from mcp_server.server import (
+    check_rbac_access,
+    get_employee_brief,
+    get_tool_policy,
+    list_custom_kb_docs,
+    record_knowledge_gap,
+)
 
 
 class AgentState(TypedDict, total=False):
@@ -307,7 +313,25 @@ class HelpdeskAgent:
                     "llm_provider": "guardrail",
                 }
 
+        def _policy_denied(tname: str) -> AgentState:
+            msg = (
+                f"Action blocked by Enterprise Tool Governance Policy: `{tname}` is currently set to **DENY** by your IT/HR Administrator. "
+                "Contact Security & Operations if you require temporary policy elevation."
+            )
+            return {
+                "blocked": True,
+                "guardrail_category": "policy_denied",
+                "guardrail_reason": f"MCP tool '{tname}' is set to DENY in Tool Governance Matrix.",
+                "triggered_rules": [f"tool_policy_denied:{tname}"],
+                "route": "blocked:policy_denied",
+                "draft_answer": msg,
+                "mcp_calls": [],
+                "llm_provider": "guardrail",
+            }
+
         if _APPLY_LEAVE_RE.search(q):
+            if get_tool_policy("apply_leave") == "DENY":
+                return _policy_denied("apply_leave")
             ltype = "Sick" if re.search(r"\bsick\b", q, re.I) else ("Casual" if re.search(r"\bcasual\b", q, re.I) else "Annual")
             dm = re.search(r"\b(\d{1,2})\s*days?\b", q, re.I)
             days = int(dm.group(1)) if dm else 1
@@ -320,6 +344,8 @@ class HelpdeskAgent:
             res = await call_mcp_tool("apply_leave", args, use_stdio=use_stdio)
             calls.append({"tool": "apply_leave", "arguments": args, "result": res})
         elif _CREATE_TICKET_RE.search(q):
+            if get_tool_policy("create_ticket") == "DENY":
+                return _policy_denied("create_ticket")
             cat = "HR" if re.search(r"\b(hr|leave|payroll|reimburse|salary|benefits?)\b", q, re.I) and not re.search(r"\b(vpn|wifi|wi-fi|laptop|password|mfa|it|macbook|software|docker)\b", q, re.I) else "IT"
             prio = "Medium"
             if re.search(r"\b(urgent|critical|emergency|stolen|breach)\b", q, re.I):
@@ -333,6 +359,8 @@ class HelpdeskAgent:
             res = await call_mcp_tool("create_ticket", args, use_stdio=use_stdio)
             calls.append({"tool": "create_ticket", "arguments": args, "result": res})
         elif _SOFTWARE_REQ_RE.search(q):
+            if get_tool_policy("request_software_access") == "DENY":
+                return _policy_denied("request_software_access")
             sw_match = re.search(r"\b(Docker\s*Desktop|Docker|GitHub\s*Copilot|Copilot|Figma|AWS\s*Read-Only|AWS|JetBrains|Slack|Notion|Jira)\b", q, re.I)
             sw_name = sw_match.group(1) if sw_match else "Corporate Software License"
             args = {"employee_id": emp_id, "software_name": sw_name, "justification": q[:200], "actor_id": actor_id}
@@ -340,14 +368,20 @@ class HelpdeskAgent:
             calls.append({"tool": "request_software_access", "arguments": args, "result": res})
         else:
             if _ASSET_RE.search(q):
+                if get_tool_policy("get_employee_it_assets") == "DENY":
+                    return _policy_denied("get_employee_it_assets")
                 args = {"employee_id": emp_id, "actor_id": actor_id}
                 res = await call_mcp_tool("get_employee_it_assets", args, use_stdio=use_stdio)
                 calls.append({"tool": "get_employee_it_assets", "arguments": args, "result": res})
             if _TICKET_LIST_RE.search(q):
+                if get_tool_policy("get_employee_tickets") == "DENY":
+                    return _policy_denied("get_employee_tickets")
                 args = {"employee_id": emp_id, "actor_id": actor_id}
                 res = await call_mcp_tool("get_employee_tickets", args, use_stdio=use_stdio)
                 calls.append({"tool": "get_employee_tickets", "arguments": args, "result": res})
             if _LEAVE_BALANCE_RE.search(q) or not calls:
+                if get_tool_policy("get_employee_leave_balance") == "DENY":
+                    return _policy_denied("get_employee_leave_balance")
                 args = {"employee_id": emp_id, "actor_id": actor_id}
                 res = await call_mcp_tool("get_employee_leave_balance", args, use_stdio=use_stdio)
                 calls.append({"tool": "get_employee_leave_balance", "arguments": args, "result": res})
@@ -357,6 +391,12 @@ class HelpdeskAgent:
     def _node_rag_retriever(self, state: AgentState) -> AgentState:
         q = state.get("effective_query") or state["query"]
         chunks: list[PolicyChunk] = self.rag.search(q, top_k=4, min_score=0.27)
+        if not chunks and state.get("route") == "policy_rag":
+            record_knowledge_gap(
+                state.get("query") or q,
+                employee_id=state.get("active_employee_id") or "E102",
+                language=state.get("language") or "en",
+            )
         serialized = [
             {
                 "source": c.source,

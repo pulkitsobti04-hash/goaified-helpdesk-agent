@@ -527,5 +527,112 @@ def test_24_persistent_chat_history_and_spanish_holiday_grounding() -> None:
     assert client.get("/api/chat/history", headers=hdr).json()["messages"] == []
 
 
+def test_25_multimodal_vision_screenshot_diagnosis() -> None:
+    client = TestClient(app)
+    tok = client.post("/api/auth/login", json={"identifier": "priya.nair@atlasdesk.io", "password": "Atlas@2026"}).json()["token"]
+    hdr = {"Authorization": f"Bearer {tok}"}
+
+    # Valid minimal 1x1 PNG binary
+    png_bytes = (
+        b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
+        b"\x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc\xf8\xcf\xc0\x00\x00\x03\x01\x01\x00\x18\xdd\x8d\xb0"
+        b"\x00\x00\x00\x00IEND\xaeB`\x82"
+    )
+    res = client.post(
+        "/api/chat/vision",
+        headers=hdr,
+        data={"query": "WireGuard VPN handshake error on my MacBook", "language": "en"},
+        files={"image": ("vpn_error.png", png_bytes, "image/png")},
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["blocked"] is False
+    assert body["channel"] == "vision"
+    assert body["route"] == "vision_diagnostics"
+    assert len(body["sources"]) >= 1
+    assert any("ticket" in s.lower() for s in body["suggested_actions"])
+
+
+def test_26_mcp_tool_governance_policy_matrix_blocks_denied_tool() -> None:
+    client = TestClient(app)
+    e102_hdr = {"Authorization": f"Bearer {client.post('/api/auth/login', json={'identifier': 'priya.nair@atlasdesk.io', 'password': 'Atlas@2026'}).json()['token']}"}
+    hr_hdr = {"Authorization": f"Bearer {client.post('/api/auth/login', json={'identifier': 'vikram.joshi@atlasdesk.io', 'password': 'Atlas@2026'}).json()['token']}"}
+
+    # Employee cannot modify governance matrix -> 403
+    assert client.patch("/api/security/tool-policies/request_software_access", headers=e102_hdr, json={"policy_mode": "DENY"}).status_code == 403
+    # DPDP Rule 6 locked tool cannot be unlocked even by HR Admin -> 403
+    assert client.patch("/api/security/tool-policies/bulk_export_employee_pii", headers=hr_hdr, json={"policy_mode": "ALLOW"}).status_code == 403
+
+    # HR Admin flips request_software_access to DENY -> live query MUST BE BLOCKED!
+    upd = client.patch("/api/security/tool-policies/request_software_access", headers=hr_hdr, json={"policy_mode": "DENY"})
+    assert upd.status_code == 200
+    denied = client.post("/api/chat", headers=e102_hdr, json={"query": "I need Docker Desktop access"})
+    assert denied.status_code == 200
+    dbody = denied.json()
+    assert dbody["blocked"] is True
+    assert dbody["guardrails"]["input_category"] == "policy_denied"
+    assert dbody["mcp_calls"] == []
+
+    # Restore back to ASK_APPROVAL
+    assert client.patch("/api/security/tool-policies/request_software_access", headers=hr_hdr, json={"policy_mode": "ASK_APPROVAL"}).status_code == 200
+
+
+def test_27_knowledge_gap_capture_and_dpdp_audit_export() -> None:
+    client = TestClient(app)
+    hr_hdr = {"Authorization": f"Bearer {client.post('/api/auth/login', json={'identifier': 'vikram.joshi@atlasdesk.io', 'password': 'Atlas@2026'}).json()['token']}"}
+
+    # Ask unanswerable policy question -> automatically captured in knowledge_gaps!
+    client.post("/api/chat", headers=hr_hdr, json={"query": "What is our company policy on underwater scooter parking?"})
+    ws = client.get("/api/workspace", headers=hr_hdr).json()
+    gaps = ws["knowledge_gaps"]
+    assert any("underwater scooter" in g["query_text"].lower() for g in gaps)
+
+    # Export DPDP Audit CSV & JSON
+    csv_resp = client.get("/api/audit/export?format=csv", headers=hr_hdr)
+    assert csv_resp.status_code == 200
+    assert "event_id,timestamp,employee_id" in csv_resp.text
+
+    json_resp = client.get("/api/audit/export?format=json", headers=hr_hdr)
+    assert json_resp.status_code == 200
+    assert json_resp.json()["compliance_standard"].startswith("India DPDP")
+
+
+def test_28_automated_offboarding_workflow_revokes_session_and_reclaims_saas() -> None:
+    client = TestClient(app)
+    # Create a temporary employee account
+    reg = client.post(
+        "/api/auth/register",
+        json={
+            "full_name": "Temp Leaver",
+            "work_email": "temp.leaver@atlasdesk.io",
+            "password": "TempPassword99",
+            "department": "Engineering",
+            "role_title": "Engineer",
+            "office_location": "Delhi",
+        },
+    )
+    assert reg.status_code == 200
+    leaver_id = reg.json()["user"]["employee_id"]
+    leaver_hdr = {"Authorization": f"Bearer {reg.json()['token']}"}
+
+    # Regular employee cannot offboard anyone -> 403
+    e102_hdr = {"Authorization": f"Bearer {client.post('/api/auth/login', json={'identifier': 'priya.nair@atlasdesk.io', 'password': 'Atlas@2026'}).json()['token']}"}
+    assert client.post(f"/api/admin/users/{leaver_id}/offboard", headers=e102_hdr).status_code == 403
+
+    # HR Admin executes 1-click offboarding
+    hr_hdr = {"Authorization": f"Bearer {client.post('/api/auth/login', json={'identifier': 'vikram.joshi@atlasdesk.io', 'password': 'Atlas@2026'}).json()['token']}"}
+    off = client.post(f"/api/admin/users/{leaver_id}/offboard", headers=hr_hdr)
+    assert off.status_code == 200
+    obody = off.json()
+    assert obody["ok"] is True
+    assert obody["sessions_revoked"] is True
+    assert obody["annual_savings_inr"] > 0
+    assert obody["recovery_ticket_id"].startswith("HD-")
+
+    # Leaver's existing session token MUST be immediately revoked -> 401!
+    assert client.get("/api/auth/me", headers=leaver_hdr).status_code == 401
+
+
+
 
 
