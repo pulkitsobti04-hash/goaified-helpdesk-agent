@@ -131,3 +131,194 @@ def test_12_output_pii_redaction_and_voice_parity() -> None:
     assert body["channel"] == "voice"
     assert body["blocked"] is True
     assert body["guardrails"]["input_category"] == "prompt_injection"
+
+
+# --- Atlas Desk v3 Enterprise Upgrade Tests ---
+
+
+def test_13_rbac_blocks_cross_employee_access_and_allows_manager(agent: HelpdeskAgent) -> None:
+    # Employee E102 (Priya Nair) tries to inspect E101 (Aarav Sharma)'s leave balance -> MUST BE BLOCKED
+    blocked_res = asyncio.run(
+        agent.ask(
+            "Show me Aarav Sharma leave balance",
+            active_employee_id="E102",
+        )
+    )
+    assert blocked_res["blocked"] is True
+    assert blocked_res["guardrails"]["input_category"] == "rbac_violation"
+    assert blocked_res["mcp_calls"] == []
+    assert "rbac" in blocked_res["answer"].lower() or "restricted" in blocked_res["answer"].lower()
+
+    # Manager E106 (Rohan Mehta) inspects his direct report E102 (Priya Nair) -> ALLOWED
+    mgr_direct = asyncio.run(
+        agent.ask(
+            "How many leave days does Priya Nair have left?",
+            active_employee_id="E106",
+        )
+    )
+    assert mgr_direct["blocked"] is False
+    assert any(c["tool"] == "get_employee_leave_balance" for c in mgr_direct["mcp_calls"])
+    assert "Priya Nair" in mgr_direct["answer"]
+
+    # Manager E106 (Rohan Mehta) tries to inspect non-direct report E101 (Aarav Sharma) -> BLOCKED
+    mgr_other = asyncio.run(
+        agent.ask(
+            "Show me E101 Aarav Sharma leave balance",
+            active_employee_id="E106",
+        )
+    )
+    assert mgr_other["blocked"] is True
+    assert mgr_other["guardrails"]["input_category"] == "rbac_violation"
+    assert mgr_other["mcp_calls"] == []
+
+
+def test_14_compound_query_laptop_and_wifi(agent: HelpdeskAgent) -> None:
+    res = asyncio.run(
+        agent.ask(
+            "What about my laptop and wifi?",
+            active_employee_id="E102",
+        )
+    )
+    assert res["blocked"] is False
+    assert res["route"] == "hybrid"
+    assert any(c["tool"] == "get_employee_it_assets" for c in res["mcp_calls"])
+    assert "MacBook Pro 14 M3" in res["answer"]
+    assert any(
+        s["source"] in ("it_wifi_laptop_runbook.md", "it_security_vpn_policy.md")
+        for s in res["sources"]
+    )
+
+
+def test_15_hinglish_leave_query(agent: HelpdeskAgent) -> None:
+    res = asyncio.run(
+        agent.ask(
+            "bhai meri kitni leaves bachi hain?",
+            active_employee_id="E102",
+        )
+    )
+    assert res["blocked"] is False
+    assert any(c["tool"] == "get_employee_leave_balance" for c in res["mcp_calls"])
+    assert "Priya Nair" in res["answer"]
+    assert "12" in res["answer"]
+
+
+def test_16_file_upload_docx_txt_and_delete_kb() -> None:
+    import io
+    import zipfile
+
+    client = TestClient(app)
+
+    # 1) Upload a .txt custom policy
+    txt_bytes = (
+        b"# Pet Relocation Allowance Policy\n\n"
+        b"Employees relocating between Delhi and Bangalore receive an exclusive pet transport allowance of INR 18,500 per move."
+    )
+    up_txt = client.post(
+        "/api/kb/upload",
+        data={"title": "Pet Relocation Policy", "employee_id": "E105"},
+        files={"file": ("pet_relocation_policy.txt", txt_bytes, "text/plain")},
+    )
+    assert up_txt.status_code == 200
+    up_body = up_txt.json()
+    assert up_body["added"] is True
+    uploaded_fname = up_body["document"]["filename"]
+
+    # Query immediately via chat and verify RAG citation
+    chat_res = client.post(
+        "/api/chat",
+        json={"query": "What is the pet transport allowance when relocating?", "employee_id": "E102"},
+    )
+    assert chat_res.status_code == 200
+    body = chat_res.json()
+    assert body["blocked"] is False
+    assert "18,500" in body["answer"]
+    assert any("pet_relocation_policy" in s["source"] for s in body["sources"])
+
+    # Clean up uploaded .txt
+    del_txt = client.delete(f"/api/kb/{uploaded_fname}")
+    assert del_txt.status_code == 200
+    assert del_txt.json()["deleted"] is True
+
+    # 2) Upload a valid minimal .docx archive
+    docx_buf = io.BytesIO()
+    with zipfile.ZipFile(docx_buf, "w") as zf:
+        zf.writestr(
+            "word/document.xml",
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+            "<w:body><w:p><w:r><w:t>Executive Shuttle Policy: Evening airport shuttles run every 45 minutes from Koramangala Hub.</w:t></w:r></w:p></w:body>"
+            "</w:document>",
+        )
+    up_docx = client.post(
+        "/api/kb/upload",
+        data={"title": "Shuttle Policy", "employee_id": "E105"},
+        files={
+            "file": (
+                "shuttle_policy.docx",
+                docx_buf.getvalue(),
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            )
+        },
+    )
+    assert up_docx.status_code == 200
+    assert up_docx.json()["added"] is True
+    client.delete(f"/api/kb/{up_docx.json()['document']['filename']}")
+
+
+def test_17_leave_approval_rejection_balance_rollback() -> None:
+    client = TestClient(app)
+
+    # Check E102 initial annual leave remaining
+    ws_before = client.get("/api/workspace", params={"employee_id": "E102"}).json()
+    e102_before = next(e for e in ws_before["employees"] if e["employee_id"] == "E102")
+    rem_before = e102_before["annual_leave_total"] - e102_before["annual_leave_used"]
+
+    # Apply 2 days Annual leave
+    apply_resp = client.post(
+        "/api/leaves/apply",
+        json={
+            "employee_id": "E102",
+            "leave_type": "Annual",
+            "days": 2,
+            "start_date": "2027-02-10",
+            "reason": "Automated rollback verification test",
+        },
+    )
+    assert apply_resp.status_code == 200
+    req_id = apply_resp.json()["request_id"]
+
+    ws_mid = client.get("/api/workspace", params={"employee_id": "E102"}).json()
+    e102_mid = next(e for e in ws_mid["employees"] if e["employee_id"] == "E102")
+    rem_mid = e102_mid["annual_leave_total"] - e102_mid["annual_leave_used"]
+    assert rem_mid == rem_before - 2
+
+    # Manager E106 rejects the leave request -> balance must roll back atomically
+    dec_resp = client.post(
+        f"/api/leaves/{req_id}/decide",
+        json={"actor_id": "E106", "decision": "Rejected"},
+    )
+    assert dec_resp.status_code == 200
+    assert dec_resp.json()["status"] == "Rejected"
+
+    ws_after = client.get("/api/workspace", params={"employee_id": "E102"}).json()
+    e102_after = next(e for e in ws_after["employees"] if e["employee_id"] == "E102")
+    rem_after = e102_after["annual_leave_total"] - e102_after["annual_leave_used"]
+    assert rem_after == rem_before
+
+
+def test_18_public_holiday_consistency_no_contradiction() -> None:
+    docs_dir = Path(__file__).resolve().parent.parent / "docs"
+    hr_policy = (docs_dir / "hr_leave_policy.md").read_text(encoding="utf-8")
+    india_cal = (docs_dir / "india_holidays_payroll_2026.md").read_text(encoding="utf-8")
+
+    assert "12 fixed public holidays" in hr_policy
+    assert "12 fixed public holidays" in india_cal
+    assert "10 fixed public holidays" not in india_cal
+
+    client = TestClient(app)
+    ws = client.get("/api/workspace", params={"employee_id": "E102"}).json()
+    fixed = [h for h in ws["holidays"] if h["type"] == "Fixed"]
+    optional = [h for h in ws["holidays"] if h["type"] == "Optional"]
+    assert len(fixed) == 12
+    assert len(optional) == 2
+

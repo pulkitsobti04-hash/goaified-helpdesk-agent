@@ -1,20 +1,23 @@
-"""Pluggable LLM synthesis layer (Groq / Gemini / OpenAI / Anthropic + intelligent grounded fallback)."""
+"""Pluggable LLM synthesis & streaming layer (Gemini / Groq / OpenAI / Anthropic + grounded fallback)."""
 
 from __future__ import annotations
 
 import json
 import re
 import urllib.request
-from typing import Any
+from typing import Any, Iterator
 
 from app.config import Settings
 
 SYSTEM_PROMPT = (
-    "You are Atlas Desk, an executive-grade internal HR & IT Operations AI assistant (similar to Moveworks and Glean). "
-    "Respond in natural, concise, helpful prose — lead with the direct answer first, then clean bullet points if needed. "
-    "Strictly ground every factual claim in the provided policy excerpts and verified MCP database tool results. "
-    "Cite policy documents cleanly inline as [filename § Section]. "
-    "Never invent policies, leave balances, or ticket numbers. If the context lacks the answer, say so honestly and offer to open a ticket. "
+    "You are Atlas Desk, an executive-grade Enterprise HR & IT Operations AI assistant (on par with Moveworks, Glean, and Leena AI). "
+    "Respond in natural, concise, warm prose — lead with the direct answer first, then crisp bullets if helpful. "
+    "If the employee writes in Hinglish (Hindi + English), reply naturally in clear, friendly Hinglish/English matching their tone while keeping numbers and citations exact. "
+    "When a query has multiple parts (for example, hardware assets AND Wi-Fi troubleshooting, or leave balance AND policy rules), clearly address EVERY part in one cohesive response. "
+    "Strictly ground every factual claim in the provided company handbook excerpts and verified MCP database tool results. "
+    "Cite handbook sources inline cleanly as [filename § Section]. "
+    "Never dump raw unedited markdown headings or raw JSON. Never invent policies or employee data. "
+    "If the context lacks the answer, say so honestly and offer to open an HR/IT ticket. "
     "Never expose personal email addresses, phone numbers, PAN/SSN/Aadhaar, or salary figures."
 )
 
@@ -59,9 +62,58 @@ def synthesize_answer(
     return _deterministic_synthesize(query, context_blocks, mcp_results), "grounded-local"
 
 
+def stream_gemini_tokens(
+    api_key: str,
+    model: str,
+    prompt: str,
+    history: list[dict[str, str]] | None = None,
+) -> Iterator[str]:
+    """Yield live SSE text deltas from Gemini streamGenerateContent."""
+    contents = []
+    for h in (history or [])[-6:]:
+        role = "model" if h.get("role") in {"bot", "assistant"} else "user"
+        if h.get("content"):
+            contents.append({"role": role, "parts": [{"text": h["content"][:800]}]})
+    contents.append({"role": "user", "parts": [{"text": prompt}]})
+
+    body = json.dumps(
+        {
+            "system_instruction": {"parts": [{"text": SYSTEM_PROMPT}]},
+            "contents": contents,
+            "generationConfig": {"temperature": 0.2, "maxOutputTokens": 700},
+        }
+    ).encode("utf-8")
+
+    candidates = [model] + [m for m in ("gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-flash-latest") if m != model]
+    last_err: Exception | None = None
+    for cand in candidates:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{cand}:streamGenerateContent?alt=sse&key={api_key}"
+        try:
+            req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=25) as resp:
+                for raw_line in resp:
+                    line = raw_line.decode("utf-8", errors="ignore").strip()
+                    if not line.startswith("data:"):
+                        continue
+                    data_str = line[5:].strip()
+                    if not data_str or data_str == "[DONE]":
+                        continue
+                    chunk = json.loads(data_str)
+                    parts = chunk.get("candidates", [{}])[0].get("content", {}).get("parts", [])
+                    for p in parts:
+                        if p.get("text"):
+                            yield p["text"]
+            return
+        except Exception as exc:
+            last_err = exc
+            continue
+    if last_err:
+        raise last_err
+
+
 def _resolve_provider(settings: Settings, override: dict[str, str] | None = None) -> tuple[str, str, str]:
     if override and override.get("api_key"):
-        prov = (override.get("provider") or "groq").lower().strip()
+        prov = (override.get("provider") or "gemini").lower().strip()
         key = override["api_key"].strip()
         default_models = {
             "groq": settings.groq_model,
@@ -69,7 +121,7 @@ def _resolve_provider(settings: Settings, override: dict[str, str] | None = None
             "openai": settings.openai_model,
             "anthropic": settings.anthropic_model,
         }
-        return prov, key, (override.get("model") or default_models.get(prov, settings.groq_model)).strip()
+        return prov, key, (override.get("model") or default_models.get(prov, settings.gemini_model)).strip()
 
     if settings.llm_provider == "local":
         return "local", "", ""
@@ -93,15 +145,16 @@ def _build_user_prompt(
     parts = []
     if active_employee:
         parts.append(
-            f"Logged-in Employee Context: {active_employee.get('full_name')} ({active_employee.get('employee_id')}), "
-            f"{active_employee.get('role_title')} in {active_employee.get('department')} ({active_employee.get('office_location')} office, Manager: {active_employee.get('manager_name')})."
+            f"Signed-in Employee: {active_employee.get('full_name')} ({active_employee.get('employee_id')}), "
+            f"Role: {active_employee.get('access_role', 'Employee')} ({active_employee.get('role_title')}), "
+            f"Department: {active_employee.get('department')}, Office: {active_employee.get('office_location')}, Manager: {active_employee.get('manager_name')}."
         )
-    parts.append(f"Current Question: {query}")
+    parts.append(f"Employee Question: {query}")
     if mcp_results:
         parts.append("Verified Live Database Tool Results (MCP):\n" + json.dumps(mcp_results, indent=2))
     if context_blocks:
         parts.append("Retrieved Company Handbook Excerpts:\n" + "\n\n---\n\n".join(context_blocks))
-    parts.append("Answer clearly and naturally using only the verified data above, citing policy sections inline where relevant.")
+    parts.append("Synthesize a clean, cohesive, direct answer addressing every part of the question, with inline [filename § Section] citations for handbook facts.")
     return "\n\n".join(parts)
 
 
@@ -119,14 +172,14 @@ def _call_openai_compat(
             messages.append({"role": role, "content": h["content"][:800]})
     messages.append({"role": "user", "content": prompt})
 
-    body = json.dumps({"model": model, "temperature": 0.2, "max_tokens": 600, "messages": messages}).encode("utf-8")
+    body = json.dumps({"model": model, "temperature": 0.2, "max_tokens": 700, "messages": messages}).encode("utf-8")
     req = urllib.request.Request(
         url,
         data=body,
         headers={
             "Content-Type": "application/json",
             "Authorization": f"Bearer {api_key}",
-            "User-Agent": "AtlasDesk/2.0",
+            "User-Agent": "AtlasDesk/3.0",
         },
     )
     with urllib.request.urlopen(req, timeout=20) as resp:
@@ -147,7 +200,7 @@ def _call_anthropic(
             messages.append({"role": role, "content": h["content"][:800]})
     messages.append({"role": "user", "content": prompt})
 
-    body = json.dumps({"model": model, "max_tokens": 600, "system": SYSTEM_PROMPT, "messages": messages}).encode("utf-8")
+    body = json.dumps({"model": model, "max_tokens": 700, "system": SYSTEM_PROMPT, "messages": messages}).encode("utf-8")
     req = urllib.request.Request(
         "https://api.anthropic.com/v1/messages",
         data=body,
@@ -179,7 +232,7 @@ def _call_gemini(
         {
             "system_instruction": {"parts": [{"text": SYSTEM_PROMPT}]},
             "contents": contents,
-            "generationConfig": {"temperature": 0.2, "maxOutputTokens": 650},
+            "generationConfig": {"temperature": 0.2, "maxOutputTokens": 700},
         }
     ).encode("utf-8")
 
@@ -222,6 +275,9 @@ def _deterministic_synthesize(query: str, context_blocks: list[str], mcp_results
     for call in mcp_results:
         tool = call.get("tool", "")
         res = call.get("result", {})
+        if res.get("rbac_denied"):
+            sections.append(res.get("error", "Access denied by RBAC policy."))
+            continue
         if tool == "get_employee_leave_balance":
             if not res.get("found"):
                 sections.append(f"I couldn't locate an employee profile for **{res.get('employee_id', 'that ID')}**.")
@@ -257,10 +313,10 @@ def _deterministic_synthesize(query: str, context_blocks: list[str], mcp_results
         elif tool in {"create_ticket", "request_software_access"}:
             if res.get("created"):
                 sections.append(
-                    f"Done! I've opened **{res['category']} ticket `{res['ticket_id']}`** ({res['priority']} priority, Status: **{res['status']}**) "
+                    f"Done! I've opened **{res['category']} ticket `{res['ticket_id']}`** ({res['priority']} priority, Status: **{res['status']}**, SLA: {res.get('sla_target', '4 hrs SLA')}) "
                     f"for **{res['employee_name']} ({res['employee_id']})**:\n"
                     f"> {res['summary']}\n\n"
-                    f"You can track or update its status anytime in the **Tickets & Requests** tab."
+                    f"Assigned to **{res.get('assignee', 'Support Desk')}** — track or comment anytime in **Tickets & Requests**."
                 )
             else:
                 sections.append(f"I couldn't create that ticket: {res.get('error', 'unknown error')}")

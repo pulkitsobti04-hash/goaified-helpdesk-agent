@@ -1,10 +1,13 @@
-"""Vector DB RAG engine backed by ChromaDB with section-level policy citations."""
+"""Vector DB RAG engine backed by ChromaDB (with zero-dependency Vercel fallback), Hinglish normalization, and PDF/DOCX/MD/TXT ingestion."""
 
 from __future__ import annotations
 
 import hashlib
+import io
 import math
 import re
+import xml.etree.ElementTree as ET
+import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -12,7 +15,7 @@ from typing import Any
 try:
     import chromadb
     from chromadb.api.types import Documents, EmbeddingFunction, Embeddings
-except ImportError:  # Lightweight serverless fallback (e.g. Vercel Python runtime)
+except ImportError:
     chromadb = None  # type: ignore[assignment]
     Documents = list[str]  # type: ignore[misc,assignment]
     Embeddings = list[list[float]]  # type: ignore[misc,assignment]
@@ -20,37 +23,6 @@ except ImportError:  # Lightweight serverless fallback (e.g. Vercel Python runti
     class EmbeddingFunction:  # type: ignore[no-redef]
         def __class_getitem__(cls, _item: Any) -> type:
             return cls
-
-
-class _InMemoryCosineCollection:
-    """Zero-dependency cosine vector collection matching ChromaDB's query/upsert API."""
-
-    def __init__(self, embedder: DeterministicHashEmbedding) -> None:
-        self._embedder = embedder
-        self._items: dict[str, tuple[str, dict[str, Any], list[float]]] = {}
-
-    def count(self) -> int:
-        return len(self._items)
-
-    def upsert(self, ids: list[str], documents: list[str], metadatas: list[dict[str, Any]]) -> None:
-        vecs = self._embedder(documents)
-        for cid, doc, meta, vec in zip(ids, documents, metadatas, vecs):
-            self._items[cid] = (doc, meta, vec)
-
-    def query(self, query_texts: list[str], n_results: int = 3) -> dict[str, Any]:
-        q_vec = self._embedder(query_texts)[0]
-        scored = []
-        for cid, (doc, meta, vec) in self._items.items():
-            cos = sum(a * b for a, b in zip(q_vec, vec))
-            scored.append((1.0 - cos, cid, doc, meta))
-        scored.sort(key=lambda x: x[0])
-        top = scored[:n_results]
-        return {
-            "ids": [[x[1] for x in top]],
-            "documents": [[x[2] for x in top]],
-            "metadatas": [[x[3] for x in top]],
-            "distances": [[x[0] for x in top]],
-        }
 
 
 @dataclass
@@ -71,16 +43,35 @@ _STOPWORDS = {
     "the", "is", "are", "a", "an", "of", "to", "for", "in", "on", "at", "by", "and",
     "or", "be", "can", "do", "does", "what", "how", "when", "where", "who", "i", "my",
     "we", "our", "you", "your", "it", "this", "that", "with", "from", "about", "many",
-    "much", "if", "as", "per", "any", "all",
+    "much", "if", "as", "per", "any", "all", "bhai", "meri", "mera", "mere", "hai", "hain",
+    "kya", "kab", "kaise", "aur", "mein", "ko", "ka", "ki", "ke",
+}
+_HINGLISH_SYNONYMS = {
+    "chhutti": "leave",
+    "chhuttiyan": "leave",
+    "chutti": "leave",
+    "chuttiyan": "leave",
+    "tyohar": "holiday",
+    "chhuti": "leave",
+    "tankhwah": "payroll",
+    "kharcha": "reimbursement",
+    "paisa": "stipend",
+    "net": "wifi",
 }
 
 
-class DeterministicHashEmbedding(EmbeddingFunction[Documents]):
-    """Lightweight deterministic BoW + character-trigram hashing embedder (384-dim).
+def _normalize_tokens(text: str) -> list[str]:
+    raw = _TOKEN_RE.findall(text.lower())
+    out = []
+    for t in raw:
+        t = _HINGLISH_SYNONYMS.get(t, t)
+        if t not in _STOPWORDS and len(t) > 1:
+            out.append(t)
+    return out or raw or ["empty"]
 
-    Works completely offline with zero 500MB model downloads so ChromaDB indexes and
-    queries in milliseconds inside Docker, pytest, and local dev.
-    """
+
+class DeterministicHashEmbedding(EmbeddingFunction[Documents]):
+    """Lightweight deterministic 384-dim embedder (zero heavy weights, <5ms query)."""
 
     def __init__(self, dim: int = 384) -> None:
         self.dim = dim
@@ -91,11 +82,7 @@ class DeterministicHashEmbedding(EmbeddingFunction[Documents]):
 
     def _embed_one(self, text: str) -> list[float]:
         vec = [0.0] * self.dim
-        tokens = [t for t in _TOKEN_RE.findall(text.lower()) if t not in _STOPWORDS and len(t) > 1]
-        if not tokens:
-            tokens = _TOKEN_RE.findall(text.lower()) or ["empty"]
-        for tok in tokens:
-            # Word feature (weight 2.0) + stem prefix feature (weight 1.2)
+        for tok in _normalize_tokens(text):
             for feat, w in ((f"w:{tok}", 2.0), (f"p:{tok[:5]}", 1.2)):
                 h = int(hashlib.blake2b(feat.encode("utf-8"), digest_size=8).hexdigest(), 16)
                 idx = h % self.dim
@@ -108,41 +95,81 @@ class DeterministicHashEmbedding(EmbeddingFunction[Documents]):
         return [self._embed_one(doc) for doc in input]
 
 
-def _split_markdown_sections(md_path: Path) -> list[dict[str, str]]:
-    text = md_path.read_text(encoding="utf-8")
-    lines = text.splitlines()
-    doc_title = md_path.stem.replace("_", " ").title()
-    current_section = "Overview"
-    buf: list[str] = []
-    sections: list[dict[str, str]] = []
+class _InMemoryCosineCollection:
+    """Zero-dependency cosine vector collection matching ChromaDB's query/upsert/delete API."""
 
-    def flush() -> None:
-        body = "\n".join(buf).strip()
-        if body:
-            sections.append(
-                {
-                    "source": md_path.name,
-                    "title": doc_title,
-                    "section": current_section,
-                    "content": f"{doc_title} — {current_section}\n{body}",
-                }
-            )
+    def __init__(self, embedder: DeterministicHashEmbedding) -> None:
+        self._embedder = embedder
+        self._items: dict[str, tuple[str, dict[str, Any], list[float]]] = {}
 
-    for line in lines:
-        if line.startswith("# ") and not line.startswith("## "):
-            doc_title = line[2:].strip()
-        elif line.startswith("## "):
-            flush()
-            buf = []
-            current_section = line[3:].strip()
-        else:
-            buf.append(line)
-    flush()
-    return sections
+    def count(self) -> int:
+        return len(self._items)
+
+    def upsert(self, ids: list[str], documents: list[str], metadatas: list[dict[str, Any]]) -> None:
+        vecs = self._embedder(documents)
+        for cid, doc, meta, vec in zip(ids, documents, metadatas, vecs):
+            self._items[cid] = (doc, meta, vec)
+
+    def delete(self, ids: list[str]) -> None:
+        for cid in ids:
+            self._items.pop(cid, None)
+
+    def query(self, query_texts: list[str], n_results: int = 3) -> dict[str, Any]:
+        q_vec = self._embedder(query_texts)[0]
+        scored = []
+        for cid, (doc, meta, vec) in self._items.items():
+            cos = sum(a * b for a, b in zip(q_vec, vec))
+            scored.append((1.0 - cos, cid, doc, meta))
+        scored.sort(key=lambda x: x[0])
+        top = scored[:n_results]
+        return {
+            "ids": [[x[1] for x in top]],
+            "documents": [[x[2] for x in top]],
+            "metadatas": [[x[3] for x in top]],
+            "distances": [[x[0] for x in top]],
+        }
+
+
+def parse_uploaded_file(filename: str, raw_bytes: bytes) -> str:
+    """Extract clean markdown/plain text from uploaded PDF, DOCX, MD, or TXT files."""
+    ext = Path(filename).suffix.lower()
+    if ext == ".pdf":
+        from pypdf import PdfReader
+
+        reader = PdfReader(io.BytesIO(raw_bytes))
+        pages = []
+        for i, page in enumerate(reader.pages, start=1):
+            txt = (page.extract_text() or "").strip()
+            if txt:
+                pages.append(f"## Page {i}\n{txt}")
+        return "\n\n".join(pages).strip()
+
+    if ext == ".docx":
+        with zipfile.ZipFile(io.BytesIO(raw_bytes)) as zf:
+            xml_bytes = zf.read("word/document.xml")
+        root = ET.fromstring(xml_bytes)
+        ns = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
+        paras = []
+        for p in root.findall(".//w:p", ns):
+            texts = [t.text for t in p.findall(".//w:t", ns) if t.text]
+            line = "".join(texts).strip()
+            if not line:
+                continue
+            pstyle = p.find(".//w:pStyle", ns)
+            style_val = (pstyle.attrib.get(f"{{{ns['w']}}}val", "") if pstyle is not None else "").lower()
+            if "heading1" in style_val:
+                paras.append(f"# {line}")
+            elif "heading" in style_val:
+                paras.append(f"## {line}")
+            else:
+                paras.append(line)
+        return "\n\n".join(paras).strip()
+
+    return raw_bytes.decode("utf-8", errors="replace").strip()
 
 
 class PolicyVectorStore:
-    """ChromaDB-backed vector store for HR & IT policy documents."""
+    """ChromaDB-backed vector store (with serverless fallback) for HR & IT policy handbooks."""
 
     COLLECTION_NAME = "hr_it_policies"
 
@@ -164,6 +191,7 @@ class PolicyVectorStore:
                 metadata={"hnsw:space": "cosine"},
             )
         self._chunk_tokens: dict[str, set[str]] = {}
+        self._doc_chunk_ids: dict[str, list[str]] = {}
         self.raw_docs: dict[str, dict[str, Any]] = {}
         self.index_documents()
 
@@ -196,6 +224,19 @@ class PolicyVectorStore:
             else:
                 buf.append(line)
         flush()
+
+        # Paragraph chunk fallback for plain text / PDFs without markdown headings
+        if not sections and text.strip():
+            paragraphs = [p.strip() for p in re.split(r"\n\s*\n", text.strip()) if p.strip()]
+            for i, para in enumerate(paragraphs[:20], start=1):
+                sections.append(
+                    {
+                        "source": filename,
+                        "title": doc_title,
+                        "section": f"Section {i}",
+                        "content": f"{doc_title} — Section {i}\n{para}",
+                    }
+                )
         return doc_title, sections
 
     def index_documents(self) -> int:
@@ -215,32 +256,37 @@ class PolicyVectorStore:
                 "chars": len(raw_text),
                 "custom": False,
             }
+            cids = []
             for idx, sec in enumerate(sections):
                 cid = f"{md_file.stem}__{idx}"
+                cids.append(cid)
                 ids.append(cid)
                 docs.append(sec["content"])
                 metas.append({"source": sec["source"], "section": sec["section"], "title": sec["title"]})
-                self._chunk_tokens[cid] = {
-                    t for t in _TOKEN_RE.findall(sec["content"].lower()) if t not in _STOPWORDS and len(t) > 2
-                }
+                self._chunk_tokens[cid] = {t for t in _normalize_tokens(sec["content"]) if len(t) > 2}
+            self._doc_chunk_ids[md_file.name] = cids
         if ids:
             self.collection.upsert(ids=ids, documents=docs, metadatas=metas)
         return len(ids)
 
-    def add_document(self, title: str, content: str, filename: str | None = None) -> dict[str, Any]:
+    def add_document(self, title: str, content: str, filename: str | None = None, custom: bool = True) -> dict[str, Any]:
         """Dynamically index a new company policy document at runtime for immediate RAG retrieval."""
         clean_title = title.strip() or "Custom Policy"
         slug = re.sub(r"[^a-z0-9]+", "_", clean_title.lower()).strip("_") or "custom_policy"
         fname = filename or f"{slug}.md"
         if not fname.endswith(".md"):
-            fname += ".md"
+            fname = Path(fname).stem + ".md"
         full_md = content.strip()
         if not full_md.startswith("# "):
-            full_md = f"# {clean_title}\n\n## 1. Policy Guidelines\n{full_md}"
+            full_md = f"# {clean_title}\n\n{full_md}"
 
         doc_title, sections = self._split_markdown_text(fname, full_md)
         if not sections:
             sections = [{"source": fname, "title": doc_title, "section": "Policy Guidelines", "content": f"{doc_title}\n{full_md}"}]
+
+        # Remove old chunks if overwriting
+        if fname in self._doc_chunk_ids:
+            self.remove_document(fname)
 
         ids, docs, metas = [], [], []
         stem = Path(fname).stem
@@ -249,25 +295,40 @@ class PolicyVectorStore:
             ids.append(cid)
             docs.append(sec["content"])
             metas.append({"source": fname, "section": sec["section"], "title": doc_title})
-            self._chunk_tokens[cid] = {
-                t for t in _TOKEN_RE.findall(sec["content"].lower()) if t not in _STOPWORDS and len(t) > 2
-            }
+            self._chunk_tokens[cid] = {t for t in _normalize_tokens(sec["content"]) if len(t) > 2}
         self.collection.upsert(ids=ids, documents=docs, metadatas=metas)
+        self._doc_chunk_ids[fname] = ids
         record = {
             "filename": fname,
             "title": doc_title,
             "sections": [s["section"] for s in sections],
             "content": full_md,
             "chars": len(full_md),
-            "custom": True,
+            "custom": custom,
         }
         self.raw_docs[fname] = record
         return record
 
+    def remove_document(self, filename: str) -> bool:
+        if filename not in self.raw_docs:
+            return False
+        if not self.raw_docs[filename].get("custom"):
+            return False
+        cids = self._doc_chunk_ids.pop(filename, [])
+        if cids:
+            try:
+                self.collection.delete(ids=cids)
+            except Exception:
+                pass
+            for cid in cids:
+                self._chunk_tokens.pop(cid, None)
+        self.raw_docs.pop(filename, None)
+        return True
+
     def list_documents(self) -> list[dict[str, Any]]:
         return list(self.raw_docs.values())
 
-    def search(self, query: str, top_k: int = 3, min_score: float = 0.22) -> list[PolicyChunk]:
+    def search(self, query: str, top_k: int = 4, min_score: float = 0.27) -> list[PolicyChunk]:
         if self.collection.count() == 0:
             return []
         res = self.collection.query(query_texts=[query], n_results=min(top_k, self.collection.count()))
@@ -276,12 +337,17 @@ class PolicyVectorStore:
         metas = res.get("metadatas", [[]])[0]
         dists = res.get("distances", [[]])[0]
 
-        q_tokens = {t for t in _TOKEN_RE.findall(query.lower()) if t not in _STOPWORDS and len(t) > 2}
+        q_tokens = {t for t in _normalize_tokens(query) if len(t) > 2}
+        generic_meta = {"company", "policy", "policies", "rule", "rules", "office", "employee", "employees", "work"}
+        specific_q = q_tokens - generic_meta
 
         chunks: list[PolicyChunk] = []
         for cid, doc, meta, dist in zip(ids, docs, metas, dists):
             cosine_sim = max(0.0, 1.0 - float(dist))
             c_tokens = self._chunk_tokens.get(cid, set())
+            # Prevent false-positive matches when a query has specific nouns/verbs that never appear in the chunk
+            if len(specific_q) >= 2 and not (specific_q & c_tokens):
+                continue
             overlap = len(q_tokens & c_tokens) / max(1, len(q_tokens)) if q_tokens else 0.0
             blended = round(0.65 * cosine_sim + 0.35 * overlap, 4)
             if blended >= min_score:

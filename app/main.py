@@ -1,4 +1,4 @@
-"""FastAPI server powering Atlas Desk v2: Text/Voice AI Assistant, ESS Leave Portal, ITSM Tickets, ITAM Catalog, Live KB Upload, and Security Audit Center."""
+"""FastAPI server powering Atlas Desk v3: Streaming SSE Chat, Voice Parity, Strict RBAC, Approvals, Ticket Comments, and PDF/DOCX/MD/TXT Policy Ingestion."""
 
 from __future__ import annotations
 
@@ -7,44 +7,57 @@ import time
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import HTMLResponse
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.responses import HTMLResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
-from app.agent import HelpdeskAgent
+from app.agent import HelpdeskAgent, _build_suggestions, _to_spoken_text
 from app.config import get_settings
 from app.guardrails import check_input_guardrails, redact_pii
+from app.rag import parse_uploaded_file
 from mcp_server.server import (
+    add_ticket_comment,
     apply_leave,
     create_ticket,
+    decide_leave_request,
+    delete_custom_kb_doc,
     get_all_assets,
     get_audit_events,
     get_db,
+    get_employee_brief,
     get_leave_requests,
+    get_ticket_comments,
     record_audit_event,
     request_software_access,
+    save_custom_kb_doc,
     update_ticket_status,
 )
 
-app = FastAPI(title="Atlas Desk — Enterprise HR & IT Helpdesk AI", version="2.0.0")
+app = FastAPI(title="Atlas Desk — Enterprise HR & IT Operations AI", version="3.0.0")
 _agent: HelpdeskAgent | None = None
 
 WEB_INDEX = Path(__file__).resolve().parent / "web" / "index.html"
 
+# Reconciled with hr_leave_policy.md & india_holidays_payroll_2026.md: 12 Fixed + 2 Optional
 HOLIDAYS_2026_2027 = [
-    {"date": "2026-12-25", "day": "Friday", "name": "Christmas Day", "type": "Fixed", "offices": "All India"},
     {"date": "2027-01-01", "day": "Friday", "name": "New Year's Day", "type": "Fixed", "offices": "All India"},
-    {"date": "2027-01-14", "day": "Thursday", "name": "Makar Sankranti / Pongal", "type": "Optional", "offices": "All India"},
     {"date": "2027-01-26", "day": "Tuesday", "name": "Republic Day", "type": "Fixed", "offices": "All India"},
+    {"date": "2027-02-15", "day": "Monday", "name": "Maha Shivaratri", "type": "Fixed", "offices": "All India"},
     {"date": "2027-03-22", "day": "Monday", "name": "Holi", "type": "Fixed", "offices": "Delhi & Bangalore"},
     {"date": "2027-03-26", "day": "Friday", "name": "Good Friday", "type": "Fixed", "offices": "All India"},
+    {"date": "2027-05-01", "day": "Saturday", "name": "May Day / Maharashtra Day", "type": "Fixed", "offices": "All India"},
     {"date": "2027-08-15", "day": "Sunday", "name": "Independence Day", "type": "Fixed", "offices": "All India"},
+    {"date": "2027-09-04", "day": "Saturday", "name": "Janmashtami", "type": "Fixed", "offices": "All India"},
     {"date": "2027-10-02", "day": "Saturday", "name": "Gandhi Jayanti", "type": "Fixed", "offices": "All India"},
+    {"date": "2027-10-19", "day": "Tuesday", "name": "Dussehra", "type": "Fixed", "offices": "All India"},
     {"date": "2027-10-29", "day": "Friday", "name": "Diwali (Deepavali)", "type": "Fixed", "offices": "All India"},
+    {"date": "2027-12-25", "day": "Saturday", "name": "Christmas Day", "type": "Fixed", "offices": "All India"},
+    {"date": "2027-01-14", "day": "Thursday", "name": "Pongal / Makar Sankranti", "type": "Optional", "offices": "Choice of 2"},
+    {"date": "2027-08-28", "day": "Saturday", "name": "Raksha Bandhan / Onam", "type": "Optional", "offices": "Choice of 2"},
 ]
 
 SOFTWARE_CATALOG = [
-    {"id": "sw-docker", "name": "Docker Desktop Pro", "category": "Developer Tools", "sla": "Auto-provision · 2 hrs", "approval": "Manager", "desc": "Container runtime & Kubernetes local cluster for engineering teams."},
+    {"id": "sw-docker", "name": "Docker Desktop Pro", "category": "Developer Tools", "sla": "Auto-provision · 2 hrs", "approval": "Manager", "desc": "Container runtime & local Kubernetes cluster for engineering teams."},
     {"id": "sw-copilot", "name": "GitHub Copilot Enterprise", "category": "AI Coding", "sla": "Auto-provision · 1 hr", "approval": "Auto-approved", "desc": "IDE code completion, PR summaries, and enterprise repo chat."},
     {"id": "sw-figma", "name": "Figma Organization Seat", "category": "Design", "sla": "4 business hours", "approval": "Manager", "desc": "Full Design + Dev Mode seat with company design system libraries."},
     {"id": "sw-aws", "name": "AWS Read-Only SSO Role", "category": "Cloud & Infra", "sla": "JIT · 24h expiry", "approval": "IT Security", "desc": "Scoped Okta SSO role for staging/production observability logs."},
@@ -80,12 +93,22 @@ class UpdateTicketRequest(BaseModel):
     status: str
 
 
+class TicketCommentRequest(BaseModel):
+    employee_id: str = "E102"
+    body: str = Field(..., min_length=1, max_length=800)
+
+
 class ApplyLeaveRequest(BaseModel):
     employee_id: str = "E102"
     leave_type: str = "Annual"
     days: int = Field(1, ge=1, le=15)
     start_date: str = "2027-01-12"
     reason: str = Field("Personal time off", min_length=2, max_length=240)
+
+
+class DecideLeaveRequest(BaseModel):
+    actor_id: str
+    decision: str  # "Approved" | "Rejected"
 
 
 class SoftwareAccessRequest(BaseModel):
@@ -95,12 +118,26 @@ class SoftwareAccessRequest(BaseModel):
 
 
 class AddPolicyDocRequest(BaseModel):
-    title: str = Field(..., min_length=3, max_length=120)
-    content: str = Field(..., min_length=20, max_length=12000)
+    title: str = Field(..., min_length=3, max_length=140)
+    content: str = Field(..., min_length=20, max_length=25000)
+    employee_id: str = "E102"
 
 
 class GuardrailSimRequest(BaseModel):
     text: str = Field(..., min_length=1, max_length=2000)
+
+
+def _active_server_llm_name() -> str | None:
+    s = get_agent().settings
+    if s.groq_api_key:
+        return f"Groq ({s.groq_model})"
+    if s.gemini_api_key:
+        return f"Gemini ({s.gemini_model})"
+    if s.openai_api_key:
+        return f"OpenAI ({s.openai_model})"
+    if s.anthropic_api_key:
+        return f"Claude ({s.anthropic_model})"
+    return None
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -112,21 +149,21 @@ async def serve_ui() -> HTMLResponse:
 async def health() -> dict[str, Any]:
     agent = get_agent()
     db = get_db()
-    s = agent.settings
-    has_llm = bool(s.groq_api_key or s.gemini_api_key or s.openai_api_key or s.anthropic_api_key)
+    srv_llm = _active_server_llm_name()
     return {
         "status": "ok",
         "rag_indexed_chunks": agent.rag.collection.count(),
         "db_backend": db.backend,
-        "mcp_stdio": s.use_mcp_stdio,
-        "live_llm_configured": has_llm,
+        "mcp_stdio": agent.settings.use_mcp_stdio,
+        "live_llm_configured": bool(srv_llm),
+        "live_llm_label": srv_llm or "Grounded Engine",
     }
 
 
 def _fetch_employees() -> list[dict[str, Any]]:
     return get_db().fetch_all(
         """
-        SELECT employee_id, full_name, department, role_title, office_location, manager_name,
+        SELECT employee_id, full_name, department, role_title, access_role, office_location, manager_id, manager_name,
                annual_leave_total, annual_leave_used,
                (annual_leave_total - annual_leave_used) AS annual_leave_remaining,
                sick_leave_total, sick_leave_used,
@@ -136,7 +173,7 @@ def _fetch_employees() -> list[dict[str, Any]]:
         FROM employees ORDER BY employee_id
         """,
         """
-        SELECT employee_id, full_name, department, role_title, office_location, manager_name,
+        SELECT employee_id, full_name, department, role_title, access_role, office_location, manager_id, manager_name,
                annual_leave_total, annual_leave_used,
                (annual_leave_total - annual_leave_used) AS annual_leave_remaining,
                sick_leave_total, sick_leave_used,
@@ -151,8 +188,8 @@ def _fetch_employees() -> list[dict[str, Any]]:
 
 def _fetch_tickets() -> list[dict[str, Any]]:
     return get_db().fetch_all(
-        "SELECT ticket_id, employee_id, category, priority, summary, status, created_at::text AS created_at FROM helpdesk_tickets ORDER BY created_at DESC LIMIT 40",
-        "SELECT ticket_id, employee_id, category, priority, summary, status, created_at FROM helpdesk_tickets ORDER BY created_at DESC LIMIT 40",
+        "SELECT ticket_id, employee_id, category, priority, summary, status, assignee, sla_target, created_at::text AS created_at FROM helpdesk_tickets ORDER BY created_at DESC LIMIT 60",
+        "SELECT ticket_id, employee_id, category, priority, summary, status, assignee, sla_target, created_at FROM helpdesk_tickets ORDER BY created_at DESC LIMIT 60",
         (),
     )
 
@@ -169,18 +206,19 @@ async def overview() -> dict[str, Any]:
 
 @app.get("/api/workspace")
 async def workspace() -> dict[str, Any]:
-    """Full Atlas Desk v2 workspace snapshot powering all 7 tabs."""
+    """Full Atlas Desk v3 workspace snapshot powering all 7 tabs."""
     agent = get_agent()
-    s = agent.settings
-    audits = get_audit_events(40)
+    audits = get_audit_events(50)
     blocked_cnt = sum(1 for a in audits if a.get("blocked"))
+    srv_llm = _active_server_llm_name()
     return {
         "documents": agent.rag.list_documents(),
         "rag_chunks": agent.rag.collection.count(),
         "employees": _fetch_employees(),
         "assets": get_all_assets(),
         "tickets": _fetch_tickets(),
-        "leave_requests": get_leave_requests(30),
+        "ticket_comments": get_ticket_comments(),
+        "leave_requests": get_leave_requests(50),
         "holidays": HOLIDAYS_2026_2027,
         "software_catalog": SOFTWARE_CATALOG,
         "audit_events": audits,
@@ -190,7 +228,8 @@ async def workspace() -> dict[str, Any]:
             "deflection_rate_pct": 94,
             "pii_leaks": 0,
         },
-        "live_llm_configured": bool(s.groq_api_key or s.gemini_api_key or s.openai_api_key or s.anthropic_api_key),
+        "live_llm_configured": bool(srv_llm),
+        "live_llm_label": srv_llm or "Grounded Engine",
         "db_backend": get_db().backend,
     }
 
@@ -199,7 +238,7 @@ async def _handle_ask(req: AskRequest, channel: str) -> dict[str, Any]:
     t0 = time.perf_counter()
     override = None
     if req.api_key:
-        override = {"provider": req.llm_provider or "groq", "api_key": req.api_key, "model": req.model or ""}
+        override = {"provider": req.llm_provider or "gemini", "api_key": req.api_key, "model": req.model or ""}
     res = await get_agent().ask(
         req.query,
         channel=channel,
@@ -227,6 +266,127 @@ async def chat(req: AskRequest) -> dict[str, Any]:
     return await _handle_ask(req, channel="text")
 
 
+@app.post("/api/chat/stream")
+async def chat_stream(req: AskRequest) -> StreamingResponse:
+    """Server-Sent Events (SSE) token-by-token streaming endpoint for Chat & Voice."""
+    t0 = time.perf_counter()
+    override = None
+    if req.api_key:
+        override = {"provider": req.llm_provider or "gemini", "api_key": req.api_key, "model": req.model or ""}
+
+    agent = get_agent()
+    state = await agent.prepare_context(
+        req.query,
+        channel="text",
+        active_employee_id=req.employee_id,
+        history=req.history,
+        llm_override=override,
+    )
+
+    def _sse(event: str, data: dict[str, Any]) -> str:
+        return f"event: {event}\ndata: {json.dumps(data)}\n\n"
+
+    def event_generator():
+        sources = [
+            {
+                "citation": c["citation"],
+                "source": c["source"],
+                "section": c["section"],
+                "score": c["score"],
+                "excerpt": c.get("excerpt", ""),
+            }
+            for c in (state.get("retrieved_chunks") or [])
+        ]
+        # Blocked or greeting: emit directly without calling external LLM
+        if state.get("blocked") or state.get("route") == "greeting":
+            ans = state.get("answer", "")
+            latency_ms = round((time.perf_counter() - t0) * 1000)
+            payload = {
+                "query": req.query,
+                "channel": "text",
+                "answer": ans,
+                "spoken_text": state.get("spoken_text", _to_spoken_text(ans)),
+                "blocked": bool(state.get("blocked", False)),
+                "guardrails": {
+                    "input_category": state.get("guardrail_category", "ok"),
+                    "reason": state.get("guardrail_reason", ""),
+                    "triggered_rules": state.get("triggered_rules", []),
+                    "pii_redactions": state.get("redactions", []),
+                },
+                "route": state.get("route", ""),
+                "sources": sources,
+                "mcp_calls": state.get("mcp_calls") or [],
+                "llm_provider": state.get("llm_provider", "guardrail"),
+                "suggested_actions": state.get("suggested_actions") or [],
+                "latency_ms": latency_ms,
+            }
+            record_audit_event(
+                employee_id=req.employee_id or "E102",
+                channel="text",
+                query_preview=req.query,
+                route=payload["route"],
+                blocked=payload["blocked"],
+                category=payload["guardrails"]["input_category"],
+                rules=payload["guardrails"]["triggered_rules"],
+                latency_ms=latency_ms,
+            )
+            yield _sse("token", {"text": ans})
+            yield _sse("done", payload)
+            return
+
+        # Stream real tokens from Gemini / Groq / fallback
+        acc = []
+        provider_used = "grounded-local"
+        try:
+            token_iter, provider_used = agent.stream_tokens_for_state(state)
+            for delta in token_iter:
+                safe_delta, _ = redact_pii(delta)
+                acc.append(safe_delta)
+                yield _sse("token", {"text": safe_delta})
+        except Exception:
+            fallback_ans, provider_used = agent._node_synthesizer(state)["draft_answer"], "grounded-local"
+            safe_fb, _ = redact_pii(fallback_ans)
+            acc = [safe_fb]
+            yield _sse("token", {"text": safe_fb})
+
+        full_raw = "".join(acc).strip()
+        sanitized, redactions = redact_pii(full_raw)
+        latency_ms = round((time.perf_counter() - t0) * 1000)
+        suggestions = _build_suggestions(state.get("route", ""), False, state.get("mcp_calls") or [], req.query)
+        payload = {
+            "query": req.query,
+            "channel": "text",
+            "answer": sanitized,
+            "spoken_text": _to_spoken_text(sanitized),
+            "blocked": False,
+            "guardrails": {
+                "input_category": "ok",
+                "reason": "",
+                "triggered_rules": [],
+                "pii_redactions": redactions,
+            },
+            "route": state.get("route", ""),
+            "sources": sources,
+            "mcp_calls": state.get("mcp_calls") or [],
+            "llm_provider": provider_used,
+            "suggested_actions": suggestions,
+            "latency_ms": latency_ms,
+        }
+        record_audit_event(
+            employee_id=req.employee_id or "E102",
+            channel="text",
+            query_preview=req.query,
+            route=payload["route"],
+            blocked=False,
+            category="ok",
+            rules=[],
+            latency_ms=latency_ms,
+        )
+        yield _sse("done", payload)
+
+    return StreamingResponse(event_generator(), media_type="text/event-stream")
+
+
 @app.post("/api/voice/ask")
 async def voice_ask(req: AskRequest) -> dict[str, Any]:
     """Voice endpoint: runs transcribed speech through the EXACT same LangGraph + Guardrails pipeline."""
@@ -243,7 +403,7 @@ async def list_tickets() -> dict[str, Any]:
 
 @app.post("/api/tickets")
 async def api_create_ticket(req: CreateTicketRequest) -> dict[str, Any]:
-    return json.loads(create_ticket(req.employee_id, req.category, req.summary, req.priority))
+    return json.loads(create_ticket(req.employee_id, req.category, req.summary, req.priority, actor_id=req.employee_id))
 
 
 @app.patch("/api/tickets/{ticket_id}")
@@ -251,25 +411,79 @@ async def api_update_ticket(ticket_id: str, req: UpdateTicketRequest) -> dict[st
     return update_ticket_status(ticket_id, req.status)
 
 
+@app.get("/api/tickets/{ticket_id}/comments")
+async def api_list_comments(ticket_id: str) -> dict[str, Any]:
+    return {"ticket_id": ticket_id.upper(), "comments": get_ticket_comments(ticket_id)}
+
+
+@app.post("/api/tickets/{ticket_id}/comments")
+async def api_add_comment(ticket_id: str, req: TicketCommentRequest) -> dict[str, Any]:
+    emp = get_employee_brief(req.employee_id)
+    author = f"{emp['full_name']} ({emp['access_role']})" if emp else req.employee_id
+    return add_ticket_comment(ticket_id, author, req.body)
+
+
 @app.post("/api/leaves/apply")
 async def api_apply_leave(req: ApplyLeaveRequest) -> dict[str, Any]:
-    return json.loads(apply_leave(req.employee_id, req.leave_type, req.days, req.start_date, req.reason))
+    return json.loads(apply_leave(req.employee_id, req.leave_type, req.days, req.start_date, req.reason, actor_id=req.employee_id))
+
+
+@app.post("/api/leaves/{request_id}/decide")
+async def api_decide_leave(request_id: str, req: DecideLeaveRequest) -> dict[str, Any]:
+    return decide_leave_request(request_id, req.actor_id, req.decision)
 
 
 @app.post("/api/software/request")
 async def api_request_software(req: SoftwareAccessRequest) -> dict[str, Any]:
-    return json.loads(request_software_access(req.employee_id, req.software_name, req.justification))
+    return json.loads(request_software_access(req.employee_id, req.software_name, req.justification, actor_id=req.employee_id))
 
 
 @app.post("/api/kb/add")
 async def api_add_policy_doc(req: AddPolicyDocRequest) -> dict[str, Any]:
-    doc = get_agent().rag.add_document(title=req.title, content=req.content)
+    doc = get_agent().rag.add_document(title=req.title, content=req.content, custom=True)
+    save_custom_kb_doc(doc["filename"], doc["title"], doc["content"], uploaded_by=req.employee_id)
     return {"added": True, "document": doc, "total_chunks": get_agent().rag.collection.count()}
+
+
+@app.post("/api/kb/upload")
+async def api_upload_policy_file(
+    file: UploadFile = File(...),
+    title: str = Form(""),
+    employee_id: str = Form("E102"),
+) -> dict[str, Any]:
+    """Parse uploaded PDF, DOCX, MD, or TXT file and index immediately into live RAG store."""
+    fname = file.filename or "uploaded_policy.txt"
+    ext = Path(fname).suffix.lower()
+    if ext not in {".pdf", ".docx", ".md", ".txt"}:
+        raise HTTPException(status_code=400, detail="Unsupported file type. Upload .pdf, .docx, .md, or .txt.")
+    raw = await file.read()
+    if len(raw) > 8 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="File exceeds 8 MB limit.")
+    try:
+        extracted = parse_uploaded_file(fname, raw)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Could not parse {fname}: {exc}") from exc
+    if len(extracted.strip()) < 15:
+        raise HTTPException(status_code=400, detail="Uploaded file contains too little readable text.")
+
+    clean_title = title.strip() or Path(fname).stem.replace("_", " ").replace("-", " ").title()
+    doc = get_agent().rag.add_document(title=clean_title, content=extracted, custom=True)
+    save_custom_kb_doc(doc["filename"], doc["title"], doc["content"], uploaded_by=employee_id)
+    return {"added": True, "document": doc, "total_chunks": get_agent().rag.collection.count()}
+
+
+@app.delete("/api/kb/{filename}")
+async def api_delete_policy_doc(filename: str) -> dict[str, Any]:
+    removed = get_agent().rag.remove_document(filename)
+    if not removed:
+        raise HTTPException(status_code=400, detail="Cannot delete built-in or missing document.")
+    delete_custom_kb_doc(filename)
+    return {"deleted": True, "filename": filename, "total_chunks": get_agent().rag.collection.count()}
 
 
 @app.get("/api/audit")
 async def api_audit() -> dict[str, Any]:
-    events = get_audit_events(40)
+    events = get_audit_events(50)
     return {"events": events, "threats_blocked": sum(1 for e in events if e.get("blocked"))}
 
 

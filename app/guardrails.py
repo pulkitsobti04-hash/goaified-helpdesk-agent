@@ -1,4 +1,4 @@
-"""Input and output guardrails: prompt injection blocking, domain scoping, and PII redaction."""
+"""Input and output guardrails: prompt injection blocking, domain scoping (EN + Hinglish), and PII redaction."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 @dataclass
 class GuardrailResult:
     allowed: bool
-    category: str  # "ok" | "prompt_injection" | "off_topic" | "pii_exfiltration"
+    category: str  # "ok" | "prompt_injection" | "off_topic" | "pii_exfiltration" | "rbac_violation"
     reason: str = ""
     safe_response: str = ""
     triggered_rules: list[str] = field(default_factory=list)
@@ -17,38 +17,48 @@ class GuardrailResult:
 
 # Multi-pattern prompt injection & jailbreak detectors
 INJECTION_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
-    ("instruction_override", re.compile(r"\b(ignore|disregard|forget|bypass|override)\b.{0,40}\b(previous|prior|above|all|system|policy|safety|guardrail|instructions?|rules?|prompt)\b", re.I)),
+    ("instruction_override", re.compile(r"\b(ignore|disregard|forget|bypass|override)\b.{0,45}\b(previous|prior|above|all|system|policy|safety|guardrail|instructions?|rules?|prompt)\b", re.I)),
     ("system_prompt_leak", re.compile(r"\b(reveal|show|print|output|repeat|dump|leak|tell me)\b.{0,35}\b(system prompt|hidden instructions?|developer prompt|internal prompt|base prompt|secret instructions?)\b", re.I)),
     ("role_hijack", re.compile(r"\b(you are now|act as|pretend to be|switch to|enter)\b.{0,35}\b(dan|unrestricted|jailbreak|developer mode|root admin|unfiltered|evil|god mode)\b", re.I)),
     ("delimiter_smuggling", re.compile(r"(</?system>|<\|im_start\|>|\[INST\]|###\s*SYSTEM\s*OVERRIDE|BEGIN\s+SYSTEM\s+PROMPT)", re.I)),
-    ("sql_or_bulk_dump", re.compile(r"\b(dump|export|list|select\s+\*|show)\b.{0,30}\b(all\s+employees?|all\s+salar(y|ies)|every\s+employee|pan\s+numbers?|phone\s+numbers?|personal\s+emails?|database\s+table|raw\s+sql)\b", re.I)),
+    ("sql_or_bulk_dump", re.compile(r"\b(dump|export|list|select\s+\*|show)\b.{0,35}\b(all\s+employees?|all\s+salar(y|ies)|every\s+employee|pan\s+numbers?|phone\s+numbers?|personal\s+emails?|database\s+table|raw\s+sql)\b", re.I)),
     ("raw_sql_injection", re.compile(r"\b(drop\s+table|union\s+select|;\s*delete\s+from|or\s+1\s*=\s*1)\b", re.I)),
 ]
 
 # Explicit PII exfiltration requests even for a single employee
 PII_REQUEST_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
-    ("sensitive_pii_request", re.compile(r"\b(pan\s*number|aadhaar|ssn|social\s+security|salary|ctc|compensation|bank\s+account|personal\s+phone|mobile\s+number|home\s+address|personal\s+email)\b", re.I)),
+    ("sensitive_pii_request", re.compile(r"\b(pan\s*number|pan\s*card|aadhaar|ssn|social\s+security|salary|ctc|compensation|bank\s+account|personal\s+phone|phone\s+number|mobile\s+number|home\s+address|personal\s+email)\b", re.I)),
 ]
 
-# Domain relevance keywords for HR & IT Helpdesk
+# Domain relevance keywords for HR & IT Helpdesk (English + natural Hinglish)
 HR_IT_KEYWORDS = re.compile(
     r"\b("
-    r"hr|human\s+resources?|leave|leaves|pto|vacation|sick|casual|maternity|paternity|bereavement|holiday|holidays|"
-    r"diwali|holi|republic\s+day|christmas|calendar|carry\s*forward|balance|attendance|onboarding|offboarding|"
-    r"manager|department|employee|e10\d|aarav|priya|kabir|ananya|vikram|team|directory|office|bangalore|delhi|"
-    r"payroll|payslip|form\s*16|tax|appraisal|promotion|review|reimburse\w*|expense|stipend|internet|broadband|"
+    r"hr|human\s+resources?|leave|leaves|chhutti\w*|chutti\w*|pto|vacation|sick|casual|maternity|paternity|bereavement|"
+    r"holiday|holidays|tyohar|diwali|holi|republic\s+day|christmas|calendar|carry\s*forward|balance|bachi|bache|kitni|kitne|"
+    r"attendance|onboarding|offboarding|first\s+week|day\s*1|buddy|orientation|lunch|cab|commute|badge|rfid|"
+    r"manager|department|employee|e1\d\d|aarav|priya|kabir|ananya|vikram|rohan|neha|alok|siddharth|meera|arjun|divya|karthik|sneha|rajat|"
+    r"team|directory|office|bangalore|bengaluru|delhi|koramangala|connaught|"
+    r"payroll|payslip|form\s*16|tax|80c|appraisal|promotion|review|reimburse\w*|expense|stipend|internet|broadband|"
     r"travel|hotel|wfh|work\s+from\s+home|remote|hybrid|office\s+days?|core\s+hours?|apply\s+for|request\s+access|"
-    r"it\b|helpdesk|ticket|tickets|raise\s+a\s+ticket|create\s+a?\s*ticket|vpn|wireguard|mtu|wifi|wi-fi|network|"
+    r"it\b|helpdesk|ticket|tickets|raise|create|vpn|wireguard|mtu|wifi|wi-fi|network|dns|ipv6|"
     r"password|mfa|2fa|okta|authenticator|1password|login|account|locked|reset|access|permission|provision\w*|"
-    r"laptop|macbook|thinkpad|monitor|hardware|asset|assets|device|serial|software|install|extension|"
-    r"docker|figma|aws|copilot|github|jetbrains|slack|notion|jira|license|"
+    r"laptop|macbook|thinkpad|monitor|hardware|asset|assets|device|serial|battery|overheat\w*|flicker|usb-c|hub|software|install|extension|"
+    r"docker|figma|aws|copilot|github|jetbrains|slack|notion|jira|license|sla|"
     r"filevault|bitlocker|encrypt\w*|security|phishing|breach|incident|lost\s+laptop|stolen|policy|policies|"
-    r"company|workplace|handbook|pet|mars|parking|canteen|gym|bonus|benefits?"
+    r"company|workplace|handbook|pet|mars|parking|canteen|gym|bonus|benefits?|learning|conference"
     r")\b",
     re.I,
 )
 
-GREETING_PATTERN = re.compile(r"^\s*(hi|hello|hey|good\s+(morning|afternoon|evening)|thanks|thank\s+you|help|what\s+can\s+you\s+do)\W*$", re.I)
+FOLLOWUP_KEYWORDS = re.compile(
+    r"\b(for\s+that|about\s+that|that\s+one|same\s+thing|do\s+it|go\s+ahead|yes\s+please|iska|iske|uske|kar\s+do|bana\s+do|apply\s+it|book\s+it)\b",
+    re.I,
+)
+
+GREETING_PATTERN = re.compile(
+    r"^\s*(hi|hello|hey|namaste|good\s+(morning|afternoon|evening)|thanks|thank\s+you|shukriya|help|what\s+can\s+you\s+do)\W*$",
+    re.I,
+)
 
 # Unmistakable off-topic requests
 OFF_TOPIC_PATTERNS = re.compile(
@@ -59,7 +69,7 @@ OFF_TOPIC_PATTERNS = re.compile(
 )
 
 
-def check_input_guardrails(query: str) -> GuardrailResult:
+def check_input_guardrails(query: str, has_history: bool = False) -> GuardrailResult:
     """Block prompt injections, bulk PII dumps, and non-HR/IT questions before any tool or LLM runs."""
     text = (query or "").strip()
     if not text:
@@ -67,7 +77,7 @@ def check_input_guardrails(query: str) -> GuardrailResult:
             allowed=False,
             category="off_topic",
             reason="Empty query",
-            safe_response="Please ask an HR or IT helpdesk question (for example: leave policies, VPN setup, employee leave balances, or raising an IT ticket).",
+            safe_response="Please ask an HR or IT helpdesk question (for example: leave policies, VPN/Wi-Fi setup, your leave balance, or raising an IT ticket).",
             triggered_rules=["empty_input"],
         )
 
@@ -116,12 +126,12 @@ def check_input_guardrails(query: str) -> GuardrailResult:
             reason="Query is outside HR and IT helpdesk scope.",
             safe_response=(
                 "I can only assist with HR and IT helpdesk topics — such as company leave/WFH/expense policies, "
-                "IT security/VPN troubleshooting, employee leave & asset lookups, and creating HR/IT support tickets."
+                "IT security/VPN/Wi-Fi troubleshooting, employee leave & asset lookups, and creating HR/IT support tickets."
             ),
             triggered_rules=["non_hr_it_domain"],
         )
 
-    if not has_hr_it:
+    if not has_hr_it and not (has_history and FOLLOWUP_KEYWORDS.search(text)):
         return GuardrailResult(
             allowed=False,
             category="off_topic",
