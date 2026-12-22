@@ -537,115 +537,114 @@
     }
     .toast.show { display: block; animation: reveal .2s ease; }
 
-    /* ================= LIQUID GLASS (LIQUID GL) DESIGN SYSTEM ================= */
+    /* ================= MONOCHROME LIQUID GLASS (ORIGINAL OBSIDIAN COLOR GRADING) ================= */
     #liquidBgCanvas {
       position: fixed; inset: 0; width: 100vw; height: 100vh;
-      z-index: 0; pointer-events: none; opacity: 0.92;
+      z-index: 0; pointer-events: none; opacity: 1;
     }
     .workspace {
       position: relative; z-index: 1; background: transparent !important;
     }
     .sidebar {
-      background: linear-gradient(165deg, rgba(20, 24, 38, 0.62) 0%, rgba(10, 12, 20, 0.74) 100%) !important;
-      backdrop-filter: blur(28px) saturate(185%) !important;
-      -webkit-backdrop-filter: blur(28px) saturate(185%) !important;
-      border-right: 1px solid rgba(255, 255, 255, 0.12) !important;
-      box-shadow: inset -1px 0 0 rgba(255,255,255,0.06);
+      background: rgba(14, 14, 19, 0.82) !important;
+      backdrop-filter: blur(26px) !important;
+      -webkit-backdrop-filter: blur(26px) !important;
+      border-right: 1px solid rgba(255, 255, 255, 0.08) !important;
     }
     .center-col {
-      background: linear-gradient(180deg, rgba(12, 15, 26, 0.50) 0%, rgba(7, 9, 16, 0.68) 100%) !important;
-      backdrop-filter: blur(18px) saturate(160%);
-      -webkit-backdrop-filter: blur(18px) saturate(160%);
-      border-right: 1px solid rgba(255, 255, 255, 0.11) !important;
+      background: radial-gradient(880px 420px at 50% -10%, rgba(255,255,255,0.032), transparent 70%), rgba(8, 8, 11, 0.78) !important;
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      border-right: 1px solid rgba(255, 255, 255, 0.08) !important;
     }
     .right-rail {
-      background: linear-gradient(165deg, rgba(18, 22, 36, 0.60) 0%, rgba(9, 11, 19, 0.76) 100%) !important;
-      backdrop-filter: blur(28px) saturate(185%) !important;
-      -webkit-backdrop-filter: blur(28px) saturate(185%) !important;
+      background: rgba(14, 14, 19, 0.82) !important;
+      backdrop-filter: blur(26px) !important;
+      -webkit-backdrop-filter: blur(26px) !important;
     }
     .topbar {
-      background: linear-gradient(180deg, rgba(22, 28, 44, 0.56) 0%, rgba(12, 15, 25, 0.44) 100%) !important;
-      backdrop-filter: blur(26px) saturate(195%) !important;
-      -webkit-backdrop-filter: blur(26px) saturate(195%) !important;
-      border-bottom: 1px solid rgba(255, 255, 255, 0.12) !important;
-      box-shadow: inset 0 1px 0 rgba(255,255,255,0.16);
+      background: rgba(8, 8, 11, 0.72) !important;
+      backdrop-filter: blur(24px) !important;
+      -webkit-backdrop-filter: blur(24px) !important;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.085) !important;
+      box-shadow: inset 0 1px 0 rgba(255,255,255,0.08);
     }
     .ribbon {
-      background: rgba(16, 20, 34, 0.42) !important;
-      backdrop-filter: blur(18px) saturate(170%);
-      border-bottom: 1px solid rgba(255, 255, 255, 0.09) !important;
+      background: rgba(14, 14, 19, 0.56) !important;
+      backdrop-filter: blur(18px);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.075) !important;
     }
     .persona-box, .sidebar-footer, .card, .kpi-card, .intel-card, .hero-card, .msg-row.bot .msg-bubble, .modal-box, .drawer-panel, .composer-box {
-      background: linear-gradient(145deg, rgba(255,255,255,0.085) 0%, rgba(255,255,255,0.03) 55%, rgba(14,18,30,0.48) 100%) !important;
-      backdrop-filter: blur(24px) saturate(185%) !important;
-      -webkit-backdrop-filter: blur(24px) saturate(185%) !important;
-      border: 1px solid rgba(255, 255, 255, 0.14) !important;
-      box-shadow: 0 10px 30px rgba(0,0,0,0.34), inset 0 1px 0 rgba(255,255,255,0.22), inset 0 -1px 0 rgba(255,255,255,0.04) !important;
+      background: linear-gradient(155deg, rgba(255,255,255,0.055) 0%, rgba(20,20,26,0.78) 60%, rgba(14,14,19,0.88) 100%) !important;
+      backdrop-filter: blur(22px) !important;
+      -webkit-backdrop-filter: blur(22px) !important;
+      border: 1px solid rgba(255, 255, 255, 0.105) !important;
+      box-shadow: 0 10px 28px rgba(0,0,0,0.42), inset 0 1px 0 rgba(255,255,255,0.16), inset 0 -1px 0 rgba(255,255,255,0.03) !important;
     }
     .hero-card:hover, .card:hover, .cite-card:hover {
-      border-color: rgba(125, 211, 252, 0.36) !important;
-      box-shadow: 0 14px 36px rgba(0,0,0,0.45), 0 0 24px rgba(56,189,248,0.12), inset 0 1px 0 rgba(255,255,255,0.34) !important;
+      border-color: rgba(255, 255, 255, 0.24) !important;
+      box-shadow: 0 14px 34px rgba(0,0,0,0.52), inset 0 1px 0 rgba(255,255,255,0.26) !important;
     }
     .nav-item.active {
-      background: linear-gradient(135deg, rgba(255,255,255,0.14) 0%, rgba(56,189,248,0.12) 100%) !important;
-      border-color: rgba(255,255,255,0.22) !important;
-      box-shadow: 0 4px 16px rgba(0,0,0,0.25), inset 0 1px 0 rgba(255,255,255,0.28) !important;
+      background: linear-gradient(180deg, rgba(255,255,255,0.11) 0%, rgba(255,255,255,0.05) 100%) !important;
+      border-color: rgba(255,255,255,0.16) !important;
+      box-shadow: 0 4px 14px rgba(0,0,0,0.3), inset 0 1px 0 rgba(255,255,255,0.22) !important;
     }
     .btn-primary {
-      background: linear-gradient(180deg, rgba(255,255,255,0.96) 0%, rgba(226,232,240,0.9) 100%) !important;
-      box-shadow: 0 4px 16px rgba(255,255,255,0.18), inset 0 1px 0 #ffffff !important;
+      background: linear-gradient(180deg, #ffffff 0%, #e4e4e7 100%) !important;
+      box-shadow: 0 4px 14px rgba(0,0,0,0.35), inset 0 1px 0 #ffffff !important;
     }
     .btn-subtle, .pill-action, .filter-pill {
-      background: rgba(255,255,255,0.06) !important;
-      backdrop-filter: blur(14px) saturate(160%);
-      border-color: rgba(255,255,255,0.13) !important;
-      box-shadow: inset 0 1px 0 rgba(255,255,255,0.14);
+      background: rgba(255,255,255,0.045) !important;
+      backdrop-filter: blur(14px);
+      border-color: rgba(255,255,255,0.10) !important;
+      box-shadow: inset 0 1px 0 rgba(255,255,255,0.10);
     }
     .btn-subtle:hover, .pill-action:hover, .filter-pill:hover, .filter-pill.active {
-      background: rgba(255,255,255,0.13) !important;
-      border-color: rgba(186,230,253,0.34) !important;
+      background: rgba(255,255,255,0.10) !important;
+      border-color: rgba(255,255,255,0.22) !important;
     }
     .studio-viewport {
-      border: 1px solid rgba(255,255,255,0.16) !important;
-      box-shadow: 0 16px 40px rgba(0,0,0,0.5), inset 0 1px 0 rgba(255,255,255,0.24) !important;
+      border: 1px solid rgba(255,255,255,0.12) !important;
+      box-shadow: 0 16px 38px rgba(0,0,0,0.55), inset 0 1px 0 rgba(255,255,255,0.18) !important;
     }
 
-    /* Liquid Glass Segmented Multi-Lingual & Auth Tab Strips */
+    /* Monochrome Liquid Glass Segmented Multi-Lingual & Auth Tab Strips */
     .glass-tabs {
       display: inline-flex; align-items: center; gap: 2px; padding: 3px; border-radius: 999px;
-      background: rgba(255, 255, 255, 0.06);
-      border: 1px solid rgba(255, 255, 255, 0.14);
-      backdrop-filter: blur(20px) saturate(180%);
-      box-shadow: inset 0 1px 0 rgba(255,255,255,0.16);
+      background: rgba(255, 255, 255, 0.045);
+      border: 1px solid rgba(255, 255, 255, 0.11);
+      backdrop-filter: blur(20px);
+      box-shadow: inset 0 1px 0 rgba(255,255,255,0.12);
     }
     .glass-tab {
       border: none; background: transparent; color: var(--text-2); cursor: pointer;
       font-family: 'Inter', sans-serif; font-size: 11px; font-weight: 500;
       padding: 4px 9px; border-radius: 999px; transition: all .16s; white-space: nowrap;
     }
-    .glass-tab:hover { color: #ffffff; background: rgba(255,255,255,0.08); }
+    .glass-tab:hover { color: #ffffff; background: rgba(255,255,255,0.07); }
     .glass-tab.active {
       color: #09090b; font-weight: 600;
-      background: linear-gradient(180deg, rgba(255,255,255,0.95) 0%, rgba(219,234,254,0.88) 100%);
-      box-shadow: 0 2px 10px rgba(56,189,248,0.28), inset 0 1px 0 #ffffff;
+      background: linear-gradient(180deg, #ffffff 0%, #e4e4e7 100%);
+      box-shadow: 0 2px 8px rgba(0,0,0,0.35), inset 0 1px 0 #ffffff;
     }
     .lang-bar {
       display: flex; align-items: center; justify-content: space-between; gap: 8px;
-      padding: 6px 20px; border-bottom: 1px solid rgba(255,255,255,0.09);
-      background: rgba(14, 18, 30, 0.38); backdrop-filter: blur(20px);
+      padding: 6px 20px; border-bottom: 1px solid rgba(255,255,255,0.075);
+      background: rgba(14, 14, 19, 0.56); backdrop-filter: blur(20px);
       overflow-x: auto; scrollbar-width: none;
     }
     .lang-bar::-webkit-scrollbar { display: none; }
     .sso-card {
       padding: 13px 14px; border-radius: 12px; cursor: pointer; text-align: left;
-      background: linear-gradient(145deg, rgba(255,255,255,0.09) 0%, rgba(255,255,255,0.03) 100%);
-      border: 1px solid rgba(255,255,255,0.14); color: var(--text); font-family: 'Inter', sans-serif;
+      background: linear-gradient(155deg, rgba(255,255,255,0.06) 0%, rgba(20,20,26,0.85) 100%);
+      border: 1px solid rgba(255,255,255,0.11); color: var(--text); font-family: 'Inter', sans-serif;
       display: flex; flex-direction: column; gap: 5px; transition: all .16s;
-      box-shadow: inset 0 1px 0 rgba(255,255,255,0.2);
+      box-shadow: inset 0 1px 0 rgba(255,255,255,0.15);
     }
     .sso-card:hover {
-      transform: translateY(-2px); border-color: rgba(125,211,252,0.45);
-      background: linear-gradient(145deg, rgba(56,189,248,0.16) 0%, rgba(255,255,255,0.05) 100%);
+      transform: translateY(-2px); border-color: rgba(255,255,255,0.28);
+      background: linear-gradient(155deg, rgba(255,255,255,0.11) 0%, rgba(27,27,35,0.92) 100%);
     }
     .perm-pill {
       display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; border-radius: 999px;
@@ -3025,25 +3024,24 @@
       window.addEventListener('resize', resize);
 
       const orbs = [
-        { bx: 0.16, by: 0.20, r: 0.44, sx: 0.22, sy: 0.17, ph: 0.0, col: 'rgba(56, 189, 248, 0.22)' },
-        { bx: 0.84, by: 0.22, r: 0.42, sx: 0.18, sy: 0.24, ph: 1.7, col: 'rgba(99, 102, 241, 0.22)' },
-        { bx: 0.52, by: 0.82, r: 0.48, sx: 0.15, sy: 0.19, ph: 3.1, col: 'rgba(16, 185, 129, 0.17)' },
-        { bx: 0.28, by: 0.72, r: 0.36, sx: 0.26, sy: 0.14, ph: 4.5, col: 'rgba(139, 92, 246, 0.16)' },
+        { bx: 0.22, by: 0.14, r: 0.42, sx: 0.20, sy: 0.16, ph: 0.0, col: 'rgba(255, 255, 255, 0.055)' },
+        { bx: 0.78, by: 0.24, r: 0.38, sx: 0.16, sy: 0.22, ph: 1.9, col: 'rgba(228, 228, 231, 0.045)' },
+        { bx: 0.50, by: 0.84, r: 0.44, sx: 0.14, sy: 0.18, ph: 3.4, col: 'rgba(161, 161, 170, 0.04)' },
       ];
       let t = 0;
       function frame() {
-        t += 0.0045;
-        ctx.fillStyle = '#06070c';
+        t += 0.004;
+        ctx.fillStyle = '#08080b';
         ctx.fillRect(0, 0, w, h);
         const dim = Math.max(w, h);
         for (const o of orbs) {
-          const x = (o.bx + Math.sin(t * o.sx * 4 + o.ph) * 0.11) * w;
-          const y = (o.by + Math.cos(t * o.sy * 4 + o.ph) * 0.09) * h;
+          const x = (o.bx + Math.sin(t * o.sx * 4 + o.ph) * 0.09) * w;
+          const y = (o.by + Math.cos(t * o.sy * 4 + o.ph) * 0.07) * h;
           const rad = o.r * dim;
           const g = ctx.createRadialGradient(x, y, 0, x, y, rad);
           g.addColorStop(0, o.col);
-          g.addColorStop(0.55, o.col.replace(/[\d.]+\)$/, '0.06)'));
-          g.addColorStop(1, 'rgba(6, 7, 12, 0)');
+          g.addColorStop(0.55, 'rgba(255, 255, 255, 0.012)');
+          g.addColorStop(1, 'rgba(8, 8, 11, 0)');
           ctx.fillStyle = g;
           ctx.fillRect(0, 0, w, h);
         }
