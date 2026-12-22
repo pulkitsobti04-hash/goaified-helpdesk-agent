@@ -12,6 +12,7 @@ import hmac
 import json
 import os
 import re
+import secrets
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
@@ -190,6 +191,7 @@ CREATE TABLE IF NOT EXISTS user_accounts (
     work_email TEXT UNIQUE NOT NULL,
     password_hash TEXT NOT NULL,
     sso_provider TEXT NOT NULL DEFAULT 'Atlas SSO',
+    active_session_id TEXT,
     last_login_at TEXT,
     created_at TEXT NOT NULL
 );
@@ -216,22 +218,23 @@ def _work_email_for_name(full_name: str, eid: str) -> str:
     return f"{slug or eid.lower()}@atlasdesk.io"
 
 
-def _seed_user_accounts() -> list[tuple[str, str, str, str, str, str]]:
+def _seed_user_accounts() -> list[tuple[str, str, str, str, None, str, str]]:
     now_iso = "2026-12-22T09:00:00Z"
     rows = []
     for emp in SEED_EMPLOYEES:
         eid, name = emp[0], emp[1]
         email = _work_email_for_name(name, eid)
         pw_hash = _hash_password("Atlas@2026", f"salt-{eid.lower()}")
-        rows.append((eid, email, pw_hash, "Okta Enterprise SSO", now_iso, now_iso))
+        rows.append((eid, email, pw_hash, "Okta Enterprise SSO", None, now_iso, now_iso))
     return rows
 
 
-def _sign_session_token(employee_id: str, role: str, work_email: str) -> str:
+def _sign_session_token(employee_id: str, role: str, work_email: str, session_id: str) -> str:
     payload = json.dumps({
         "sub": employee_id,
         "role": role,
         "email": work_email,
+        "jti": session_id,
         "iat": int(datetime.now(timezone.utc).timestamp()),
     }, separators=(",", ":")).encode("utf-8")
     b64 = base64.urlsafe_b64encode(payload).decode("ascii").rstrip("=")
@@ -253,12 +256,35 @@ def verify_session_token(token: str) -> dict[str, Any] | None:
         padded = b64 + "=" * (-len(b64) % 4)
         claims = json.loads(base64.urlsafe_b64decode(padded).decode("utf-8"))
         eid = claims.get("sub", "")
+        jti = claims.get("jti", "")
+        if not eid or not jti:
+            return None
+        # Verify single active server-side session (revoked on logout or re-login)
+        rows = get_db().fetch_all(
+            "SELECT work_email, active_session_id FROM user_accounts WHERE employee_id = %s",
+            "SELECT work_email, active_session_id FROM user_accounts WHERE employee_id = ?",
+            (eid,),
+        )
+        if not rows or not rows[0].get("active_session_id") or not hmac.compare_digest(str(rows[0]["active_session_id"]), str(jti)):
+            return None
         brief = get_employee_brief(eid)
         if not brief:
             return None
-        return {**brief, "work_email": claims.get("email") or _work_email_for_name(brief["full_name"], eid)}
+        return {**brief, "work_email": rows[0].get("work_email") or claims.get("email") or _work_email_for_name(brief["full_name"], eid)}
     except Exception:
         return None
+
+
+def revoke_session_token(token: str) -> bool:
+    user = verify_session_token(token)
+    if not user:
+        return False
+    get_db().execute(
+        "UPDATE user_accounts SET active_session_id = NULL WHERE employee_id = %s",
+        "UPDATE user_accounts SET active_session_id = NULL WHERE employee_id = ?",
+        (user["employee_id"],),
+    )
+    return True
 
 
 class HelpdeskDatabase:
@@ -294,6 +320,7 @@ class HelpdeskDatabase:
                     "ALTER TABLE employees ADD COLUMN IF NOT EXISTS manager_id TEXT NOT NULL DEFAULT 'E108'",
                     "ALTER TABLE helpdesk_tickets ADD COLUMN IF NOT EXISTS assignee TEXT NOT NULL DEFAULT 'IT Support Desk'",
                     "ALTER TABLE helpdesk_tickets ADD COLUMN IF NOT EXISTS sla_target TEXT NOT NULL DEFAULT '4 hrs SLA'",
+                    "ALTER TABLE user_accounts ADD COLUMN IF NOT EXISTS active_session_id TEXT",
                 ]:
                     try:
                         cur.execute(alter)
@@ -331,7 +358,7 @@ class HelpdeskDatabase:
                     )
                 for row in _seed_user_accounts():
                     cur.execute(
-                        "INSERT INTO user_accounts VALUES (%s,%s,%s,%s,%s,%s) ON CONFLICT (employee_id) DO NOTHING",
+                        "INSERT INTO user_accounts VALUES (%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (employee_id) DO NOTHING",
                         row,
                     )
             conn.commit()
@@ -353,6 +380,9 @@ class HelpdeskDatabase:
             cur.execute("ALTER TABLE helpdesk_tickets ADD COLUMN assignee TEXT NOT NULL DEFAULT 'IT Support Desk'")
         if "sla_target" not in tkt_cols:
             cur.execute("ALTER TABLE helpdesk_tickets ADD COLUMN sla_target TEXT NOT NULL DEFAULT '4 hrs SLA'")
+        ua_cols = {r[1] for r in cur.execute("PRAGMA table_info(user_accounts)").fetchall()}
+        if "active_session_id" not in ua_cols:
+            cur.execute("ALTER TABLE user_accounts ADD COLUMN active_session_id TEXT")
 
         # Upsert metadata for E101-E105 roles/managers while preserving existing leave counters
         cur.executemany(
@@ -369,7 +399,7 @@ class HelpdeskDatabase:
         cur.executemany("INSERT OR IGNORE INTO ticket_comments VALUES (?,?,?,?,?)", SEED_TICKET_COMMENTS)
         cur.executemany("INSERT OR IGNORE INTO leave_requests VALUES (?,?,?,?,?,?,?,?,?)", SEED_LEAVE_REQUESTS)
         cur.executemany("INSERT OR IGNORE INTO audit_events VALUES (?,?,?,?,?,?,?,?,?,?)", SEED_AUDIT_EVENTS)
-        cur.executemany("INSERT OR IGNORE INTO user_accounts VALUES (?,?,?,?,?,?)", _seed_user_accounts())
+        cur.executemany("INSERT OR IGNORE INTO user_accounts VALUES (?,?,?,?,?,?,?)", _seed_user_accounts())
         conn.commit()
         conn.close()
 
@@ -919,15 +949,16 @@ def authenticate_user(identifier: str, password: str) -> dict[str, Any]:
         return {"ok": False, "error": "Incorrect password. Demo accounts use Atlas@2026."}
     eid = acc["employee_id"]
     now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    session_id = secrets.token_hex(16)
     get_db().execute(
-        "UPDATE user_accounts SET last_login_at = %s WHERE employee_id = %s",
-        "UPDATE user_accounts SET last_login_at = ? WHERE employee_id = ?",
-        (now_iso, eid),
+        "UPDATE user_accounts SET active_session_id = %s, last_login_at = %s WHERE employee_id = %s",
+        "UPDATE user_accounts SET active_session_id = ?, last_login_at = ? WHERE employee_id = ?",
+        (session_id, now_iso, eid),
     )
     brief = get_employee_brief(eid)
     if not brief:
         return {"ok": False, "error": "Employee profile missing."}
-    token = _sign_session_token(eid, brief["access_role"], acc["work_email"])
+    token = _sign_session_token(eid, brief["access_role"], acc["work_email"], session_id)
     return {
         "ok": True,
         "token": token,
@@ -948,12 +979,13 @@ def sso_authenticate(employee_id: str, provider: str = "Okta SSO") -> dict[str, 
     )
     work_email = rows[0]["work_email"] if rows else _work_email_for_name(brief["full_name"], eid)
     now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    session_id = secrets.token_hex(16)
     get_db().execute(
-        "UPDATE user_accounts SET sso_provider = %s, last_login_at = %s WHERE employee_id = %s",
-        "UPDATE user_accounts SET sso_provider = ?, last_login_at = ? WHERE employee_id = ?",
-        (provider, now_iso, eid),
+        "UPDATE user_accounts SET sso_provider = %s, active_session_id = %s, last_login_at = %s WHERE employee_id = %s",
+        "UPDATE user_accounts SET sso_provider = ?, active_session_id = ?, last_login_at = ? WHERE employee_id = ?",
+        (provider, session_id, now_iso, eid),
     )
-    token = _sign_session_token(eid, brief["access_role"], work_email)
+    token = _sign_session_token(eid, brief["access_role"], work_email, session_id)
     return {
         "ok": True,
         "token": token,
@@ -1008,13 +1040,14 @@ def register_employee_account(
     )
     now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     pw_hash = _hash_password(password, f"salt-{eid.lower()}")
+    session_id = secrets.token_hex(16)
     get_db().execute(
-        "INSERT INTO user_accounts (employee_id, work_email, password_hash, sso_provider, last_login_at, created_at) VALUES (%s,%s,%s,%s,%s,%s)",
-        "INSERT INTO user_accounts (employee_id, work_email, password_hash, sso_provider, last_login_at, created_at) VALUES (?,?,?,?,?,?)",
-        (eid, email, pw_hash, "Self-Registered", now_iso, now_iso),
+        "INSERT INTO user_accounts (employee_id, work_email, password_hash, sso_provider, active_session_id, last_login_at, created_at) VALUES (%s,%s,%s,%s,%s,%s,%s)",
+        "INSERT INTO user_accounts (employee_id, work_email, password_hash, sso_provider, active_session_id, last_login_at, created_at) VALUES (?,?,?,?,?,?,?)",
+        (eid, email, pw_hash, "Self-Registered", session_id, now_iso, now_iso),
     )
     brief = get_employee_brief(eid)
-    token = _sign_session_token(eid, safe_role, email)
+    token = _sign_session_token(eid, safe_role, email, session_id)
     return {
         "ok": True,
         "token": token,

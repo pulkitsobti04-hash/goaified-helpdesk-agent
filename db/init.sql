@@ -89,6 +89,7 @@ CREATE TABLE IF NOT EXISTS user_accounts (
     work_email VARCHAR(160) UNIQUE NOT NULL,
     password_hash TEXT NOT NULL,
     sso_provider VARCHAR(64) NOT NULL DEFAULT 'Okta Enterprise SSO',
+    active_session_id TEXT,
     last_login_at TEXT,
     created_at TEXT NOT NULL
 );

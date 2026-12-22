@@ -615,10 +615,137 @@
     }
     .perm-pill.allow { color: #6ee7b7; border-color: rgba(16,185,129,0.35); background: rgba(16,185,129,0.12); }
     .perm-pill.deny { color: #fca5a5; border-color: rgba(239,68,68,0.3); background: rgba(239,68,68,0.1); }
+
+    /* ================= MANDATORY SINGLE-SESSION AUTH GATE ================= */
+    #authGate {
+      position: fixed; inset: 0; z-index: 300;
+      display: none; place-items: center; padding: 20px; overflow-y: auto;
+      background: radial-gradient(920px 520px at 50% -8%, rgba(255,255,255,0.055), transparent 68%), #08080b;
+    }
+    #authGate.open { display: grid; }
+    .auth-gate-card {
+      width: 100%; max-width: 520px; border-radius: 18px; padding: 24px 26px;
+      background: linear-gradient(160deg, rgba(24, 24, 32, 0.88) 0%, rgba(12, 12, 17, 0.96) 100%);
+      backdrop-filter: blur(28px) saturate(160%); -webkit-backdrop-filter: blur(28px) saturate(160%);
+      border: 1px solid rgba(255, 255, 255, 0.13);
+      box-shadow: 0 28px 80px rgba(0,0,0,0.75), inset 0 1px 0 rgba(255,255,255,0.16);
+      display: flex; flex-direction: column; gap: 16px; animation: reveal .25s ease;
+    }
+    .user-profile-row {
+      display: flex; align-items: center; gap: 9px;
+    }
+    .user-avatar {
+      width: 32px; height: 32px; border-radius: 9px; flex-shrink: 0;
+      background: linear-gradient(180deg, #272732 0%, #14141a 100%);
+      border: 1px solid var(--hairline-strong); display: grid; place-items: center;
+      font-size: 11.5px; font-weight: 700; color: var(--text); letter-spacing: 0.02em;
+    }
+    .user-name-line { font-size: 12.5px; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .user-email-line { font-size: 10.5px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   </style>
 </head>
 <body>
   <canvas id="liquidBgCanvas"></canvas>
+
+  <!-- ================= FULL-SCREEN AUTHENTICATION GATE (ONE USER SESSION AT A TIME) ================= -->
+  <div id="authGate" class="open">
+    <div class="auth-gate-card">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+        <div class="brand" style="padding:0">
+          <div class="brand-icon">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#f8f8fa" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/>
+            </svg>
+          </div>
+          <div>
+            <div class="brand-name">Atlas Desk</div>
+            <div class="brand-sub">Enterprise HR &amp; IT Operations</div>
+          </div>
+        </div>
+        <span class="kbd-pill" style="color:#6ee7b7;border-color:rgba(16,185,129,0.3)">● Single-Session Auth</span>
+      </div>
+
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+        <div class="glass-tabs" id="gateAuthTabs">
+          <button class="glass-tab active" data-gate-tab="signin" onclick="switchGateTab('signin')">Sign In</button>
+          <button class="glass-tab" data-gate-tab="register" onclick="switchGateTab('register')">Create Account</button>
+          <button class="glass-tab" data-gate-tab="sso" onclick="switchGateTab('sso')">Enterprise SSO</button>
+        </div>
+        <div class="glass-tabs" id="gateLangTabs">
+          <button class="glass-tab active" data-lang="en" onclick="setLanguage('en')">EN</button>
+          <button class="glass-tab" data-lang="hi" onclick="setLanguage('hi')">हिंदी</button>
+          <button class="glass-tab" data-lang="hinglish" onclick="setLanguage('hinglish')">Hinglish</button>
+          <button class="glass-tab" data-lang="es" onclick="setLanguage('es')">ES</button>
+          <button class="glass-tab" data-lang="fr" onclick="setLanguage('fr')">FR</button>
+          <button class="glass-tab" data-lang="de" onclick="setLanguage('de')">DE</button>
+        </div>
+      </div>
+
+      <!-- GATE PANE 1: SIGN IN -->
+      <div id="gatePane-signin" style="display:flex;flex-direction:column;gap:12px">
+        <div style="font-size:12px;color:var(--text-2);line-height:1.5">
+          Authenticate with your work email and password. Only <strong>one authenticated user</strong> can access their RBAC-scoped workspace at a time.
+        </div>
+        <div class="form-row">
+          <label class="form-label">Work Email or Employee ID</label>
+          <input id="gateIdent" class="form-input" value="priya.nair@atlasdesk.io" placeholder="name@atlasdesk.io or E102" />
+        </div>
+        <div class="form-row">
+          <label class="form-label">Password</label>
+          <input id="gatePass" type="password" class="form-input" value="Atlas@2026" placeholder="••••••••" onkeydown="if(event.key==='Enter') submitGateLogin()" />
+        </div>
+        <div id="gateLoginErr" style="display:none;color:#fca5a5;font-size:12px"></div>
+        <button class="btn btn-primary" style="width:100%;justify-content:center;height:38px" onclick="submitGateLogin()">Sign In Securely →</button>
+        <div style="font-size:11px;color:var(--text-3);line-height:1.55;padding:9px 11px;border-radius:9px;background:rgba(255,255,255,0.03);border:1px solid var(--hairline)">
+          <strong>Sandbox test credentials</strong> (Password: <code>Atlas@2026</code>):<br/>
+          Employee: <code>priya.nair@atlasdesk.io</code> · Manager: <code>rohan.mehta@atlasdesk.io</code> · HR Admin: <code>vikram.joshi@atlasdesk.io</code> · IT Admin: <code>kabir.verma@atlasdesk.io</code>
+        </div>
+      </div>
+
+      <!-- GATE PANE 2: REGISTER -->
+      <div id="gatePane-register" style="display:none;flex-direction:column;gap:10px">
+        <div class="grid-2">
+          <div class="form-row"><label class="form-label">Full Name</label><input id="gateRegName" class="form-input" placeholder="e.g., Pulkit Sobti" /></div>
+          <div class="form-row"><label class="form-label">Work Email</label><input id="gateRegEmail" class="form-input" placeholder="pulkit.sobti@atlasdesk.io" /></div>
+          <div class="form-row"><label class="form-label">Password (6+ chars)</label><input id="gateRegPass" type="password" class="form-input" placeholder="Create password" /></div>
+          <div class="form-row"><label class="form-label">Department</label><select id="gateRegDept" class="form-select"><option>Engineering</option><option>Product Engineering</option><option>IT Security</option><option>HR &amp; People Ops</option><option>Design</option><option>Finance</option></select></div>
+          <div class="form-row"><label class="form-label">Role Title</label><input id="gateRegTitle" class="form-input" value="AI Software Engineer" /></div>
+          <div class="form-row"><label class="form-label">Access Role</label><select id="gateRegRole" class="form-select"><option value="Employee">Employee (Self-Only)</option><option value="Manager">Manager (Team Approvals)</option><option value="HR Admin">HR Admin</option><option value="IT Admin">IT Admin</option></select></div>
+        </div>
+        <div class="form-row"><label class="form-label">Office Location</label><select id="gateRegOffice" class="form-select"><option>Delhi</option><option>Bangalore</option><option>Remote</option></select></div>
+        <div id="gateRegErr" style="display:none;color:#fca5a5;font-size:12px"></div>
+        <button class="btn btn-primary" style="width:100%;justify-content:center;height:38px" onclick="submitGateRegister()">Create Account &amp; Sign In →</button>
+      </div>
+
+      <!-- GATE PANE 3: ENTERPRISE SSO -->
+      <div id="gatePane-sso" style="display:none;flex-direction:column;gap:10px">
+        <div style="font-size:12px;color:var(--text-2)">Authenticate a single signed SSO session via your corporate identity provider:</div>
+        <div class="grid-2">
+          <button class="sso-card" onclick="submitSSO('E102', 'Okta Enterprise SSO')">
+            <div style="display:flex;justify-content:space-between;align-items:center"><span class="role-tag emp">Employee</span><span class="kbd-pill">Okta</span></div>
+            <strong style="font-size:13px">Priya Nair</strong>
+            <span class="card-sub">Self-only RBAC · Blocks peer data</span>
+          </button>
+          <button class="sso-card" onclick="submitSSO('E106', 'Google Workspace SSO')">
+            <div style="display:flex;justify-content:space-between;align-items:center"><span class="role-tag mgr">Manager</span><span class="kbd-pill">Google</span></div>
+            <strong style="font-size:13px">Rohan Mehta</strong>
+            <span class="card-sub">Team approvals &amp; balance rollback</span>
+          </button>
+          <button class="sso-card" onclick="submitSSO('E105', 'Microsoft Entra ID')">
+            <div style="display:flex;justify-content:space-between;align-items:center"><span class="role-tag admin">HR Admin</span><span class="kbd-pill">Entra ID</span></div>
+            <strong style="font-size:13px">Vikram Joshi</strong>
+            <span class="card-sub">Org-wide HR ops · Zero PII leak</span>
+          </button>
+          <button class="sso-card" onclick="submitSSO('E103', 'Okta Security SSO')">
+            <div style="display:flex;justify-content:space-between;align-items:center"><span class="role-tag admin">IT Admin</span><span class="kbd-pill">Okta Sec</span></div>
+            <strong style="font-size:13px">Kabir Verma</strong>
+            <span class="card-sub">IT assets, tickets &amp; guardrails</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <div class="workspace">
     <!-- ================= LEFT NAVIGATION SIDEBAR ================= -->
     <aside class="sidebar">
@@ -634,11 +761,21 @@
         </div>
       </div>
 
-      <!-- Active Employee Persona Switcher with RBAC Role -->
+      <!-- Locked Single-User Authenticated Profile Card (No Unauthenticated Persona Switching!) -->
       <div class="persona-box">
-        <div class="persona-label"><span>Signed in as</span><span id="personaRoleBadge" class="role-tag emp">Employee</span></div>
-        <select id="personaSelect" class="persona-select" onchange="onPersonaChange(this.value)"></select>
-        <div class="persona-meta" id="personaMeta">AI Software Engineer · Bangalore</div>
+        <div class="persona-label"><span>Verified Session</span><span id="personaRoleBadge" class="role-tag emp">Employee</span></div>
+        <div class="user-profile-row">
+          <div class="user-avatar" id="personaAvatar">PN</div>
+          <div style="min-width:0;flex:1">
+            <div class="user-name-line" id="personaName">Not signed in</div>
+            <div class="user-email-line" id="personaEmail">Authentication required</div>
+          </div>
+        </div>
+        <div class="persona-meta" id="personaMeta">Sign in to access your workspace</div>
+        <div style="display:flex;gap:6px;margin-top:3px">
+          <button class="btn btn-subtle" style="flex:1;height:25px;font-size:10.5px;justify-content:center" onclick="switchView('account')">Account</button>
+          <button class="btn btn-subtle" style="flex:1;height:25px;font-size:10.5px;justify-content:center;color:#fca5a5" onclick="signOutUser()">Sign Out</button>
+        </div>
       </div>
 
       <!-- 7 Enterprise Tabs -->
@@ -1852,7 +1989,7 @@
       activeLang = lang;
       localStorage.setItem('atlas_lang', lang);
       const t = I18N[lang];
-      document.querySelectorAll('#langTabs .glass-tab').forEach(b => b.classList.toggle('active', b.dataset.lang === lang));
+      document.querySelectorAll('#langTabs .glass-tab, #gateLangTabs .glass-tab').forEach(b => b.classList.toggle('active', b.dataset.lang === lang));
       document.getElementById('langModeHint').textContent = t.code;
 
       document.querySelectorAll('[data-i18n]').forEach(el => {
@@ -1937,6 +2074,98 @@
       }
     }
 
+    function authHeaders(extra = {}) {
+      const h = { ...extra };
+      if (authSession && authSession.token) h['Authorization'] = `Bearer ${authSession.token}`;
+      return h;
+    }
+
+    async function apiFetch(url, opts = {}) {
+      const merged = { ...opts, headers: authHeaders(opts.headers || {}) };
+      const res = await fetch(url, merged);
+      if (res.status === 401) {
+        authSession = null;
+        localStorage.removeItem('atlas_auth_session');
+        openAuthGate();
+        throw new Error('Session expired or revoked. Please sign in again.');
+      }
+      return res;
+    }
+
+    function openAuthGate() {
+      const g = document.getElementById('authGate');
+      if (g) g.classList.add('open');
+    }
+
+    function closeAuthGate() {
+      const g = document.getElementById('authGate');
+      if (g) g.classList.remove('open');
+    }
+
+    function switchGateTab(tab) {
+      document.querySelectorAll('#gateAuthTabs .glass-tab').forEach(b => b.classList.toggle('active', b.dataset.gateTab === tab));
+      ['signin', 'register', 'sso'].forEach(k => {
+        const p = document.getElementById('gatePane-' + k);
+        if (p) p.style.display = k === tab ? 'flex' : 'none';
+      });
+    }
+
+    async function activateAuthenticatedSession(d, toastMsg) {
+      authSession = d;
+      localStorage.setItem('atlas_auth_session', JSON.stringify(d));
+      activeEmpId = d.user.employee_id;
+      chatHistory = [];
+      resetThread();
+      closeAuthGate();
+      await refreshWorkspace();
+      setLanguage(activeLang);
+      showToast(toastMsg);
+      switchView('assistant');
+    }
+
+    async function submitGateLogin() {
+      const errEl = document.getElementById('gateLoginErr');
+      errEl.style.display = 'none';
+      const identifier = document.getElementById('gateIdent').value.trim();
+      const password = document.getElementById('gatePass').value;
+      const res = await fetch('/api/auth/login', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ identifier, password })
+      });
+      const d = await res.json();
+      if (!res.ok) {
+        errEl.textContent = d.detail || 'Invalid email or password.';
+        errEl.style.display = 'block';
+        return;
+      }
+      await activateAuthenticatedSession(d, `Signed in as ${d.user.full_name} (${d.user.access_role})`);
+    }
+
+    async function submitGateRegister() {
+      const errEl = document.getElementById('gateRegErr');
+      errEl.style.display = 'none';
+      const payload = {
+        full_name: document.getElementById('gateRegName').value.trim(),
+        work_email: document.getElementById('gateRegEmail').value.trim(),
+        password: document.getElementById('gateRegPass').value,
+        department: document.getElementById('gateRegDept').value,
+        role_title: document.getElementById('gateRegTitle').value.trim() || 'Software Engineer',
+        access_role: document.getElementById('gateRegRole').value,
+        office_location: document.getElementById('gateRegOffice').value,
+      };
+      const res = await fetch('/api/auth/register', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      const d = await res.json();
+      if (!res.ok) {
+        errEl.textContent = d.detail || 'Could not create account.';
+        errEl.style.display = 'block';
+        return;
+      }
+      await activateAuthenticatedSession(d, `Welcome ${d.user.full_name}! Account ${d.user.employee_id} created.`);
+    }
+
     async function submitLogin() {
       const errEl = document.getElementById('loginError');
       errEl.style.display = 'none';
@@ -1952,14 +2181,7 @@
         errEl.style.display = 'block';
         return;
       }
-      authSession = d;
-      localStorage.setItem('atlas_auth_session', JSON.stringify(d));
-      activeEmpId = d.user.employee_id;
-      const sel = document.getElementById('personaSelect');
-      if (sel) sel.value = activeEmpId;
-      onPersonaChange(activeEmpId);
-      showToast(`Signed in as ${d.user.full_name} (${d.user.access_role})`);
-      switchView('assistant');
+      await activateAuthenticatedSession(d, `Signed in as ${d.user.full_name} (${d.user.access_role})`);
     }
 
     async function submitRegister() {
@@ -1984,13 +2206,7 @@
         errEl.style.display = 'block';
         return;
       }
-      authSession = d;
-      localStorage.setItem('atlas_auth_session', JSON.stringify(d));
-      activeEmpId = d.user.employee_id;
-      document.getElementById('personaSelect').innerHTML = '';
-      await refreshWorkspace();
-      showToast(`Account created! Signed in as ${d.user.full_name} (${d.user.employee_id})`);
-      switchView('assistant');
+      await activateAuthenticatedSession(d, `Account created! Signed in as ${d.user.full_name} (${d.user.employee_id})`);
     }
 
     async function submitSSO(employeeId, provider) {
@@ -2000,21 +2216,22 @@
       });
       const d = await res.json();
       if (!res.ok) { showToast(d.detail || 'SSO failed'); return; }
-      authSession = d;
-      localStorage.setItem('atlas_auth_session', JSON.stringify(d));
-      activeEmpId = d.user.employee_id;
-      const sel = document.getElementById('personaSelect');
-      if (sel) sel.value = activeEmpId;
-      onPersonaChange(activeEmpId);
-      showToast(`${provider}: Signed in as ${d.user.full_name} (${d.user.access_role})`);
-      switchView('assistant');
+      await activateAuthenticatedSession(d, `${provider}: Signed in as ${d.user.full_name} (${d.user.access_role})`);
     }
 
-    function signOutUser() {
+    async function signOutUser() {
+      try {
+        if (authSession && authSession.token) {
+          await fetch('/api/auth/logout', { method: 'POST', headers: authHeaders() });
+        }
+      } catch (e) {}
       authSession = null;
+      workspaceData = null;
+      chatHistory = [];
       localStorage.removeItem('atlas_auth_session');
-      updateAuthUI();
-      showToast('Signed out — switched back to demo session mode');
+      resetThread();
+      openAuthGate();
+      showToast('Signed out — server session revoked');
     }
 
     function switchView(name, btnEl) {
@@ -2043,9 +2260,16 @@
         rb.textContent = role;
         rb.className = 'role-tag ' + (role.includes('Admin') ? 'admin' : role === 'Manager' ? 'mgr' : 'emp');
       }
+      const initials = (emp.full_name || 'U').split(' ').map(p => p[0]).join('').slice(0, 2).toUpperCase();
+      const av = document.getElementById('personaAvatar');
+      if (av) av.textContent = initials;
+      const pn = document.getElementById('personaName');
+      if (pn) pn.textContent = `${emp.full_name} (${emp.employee_id})`;
+      const pe = document.getElementById('personaEmail');
+      if (pe) pe.textContent = emp.work_email || `${emp.employee_id.toLowerCase()}@atlasdesk.io`;
       document.getElementById('personaMeta').textContent = `${emp.role_title} · ${emp.office_location}`;
       document.getElementById('activeRolePill').textContent = `${emp.full_name} · ${emp.employee_id} (${role})`;
-      document.getElementById('navLeaveCount').textContent = `${emp.annual_leave_remaining}d`;
+      document.getElementById('navLeaveCount').textContent = `${emp.annual_leave_remaining ?? '—'}d`;
       const firstName = emp.full_name.split(' ')[0];
       const hg = document.getElementById('heroGreeting');
       const t = I18N[activeLang] || I18N.en;
@@ -2057,20 +2281,15 @@
     }
 
     async function refreshWorkspace() {
+      if (!authSession || !authSession.token) return;
       try {
-        const res = await fetch('/api/workspace');
+        const res = await apiFetch('/api/workspace');
         workspaceData = await res.json();
-
-        // Populate Persona Selector once with clear RBAC role labels
-        const sel = document.getElementById('personaSelect');
-        if (sel.options.length === 0) {
-          sel.innerHTML = workspaceData.employees.map(e =>
-            `<option value="${e.employee_id}">${e.full_name} (${e.employee_id} · ${e.access_role || 'Employee'})</option>`
-          ).join('');
-          sel.value = activeEmpId;
+        if (workspaceData.authenticated_user) {
+          activeEmpId = workspaceData.authenticated_user.employee_id;
         }
 
-        // Update Sidebar Badges
+        // Update Sidebar Badges (RBAC-scoped counts!)
         document.getElementById('navTicketCount').textContent = workspaceData.tickets.filter(t => t.status !== 'Resolved').length;
         document.getElementById('navAssetCount').textContent = workspaceData.assets.length;
         document.getElementById('navDocCount').textContent = workspaceData.documents.length;
@@ -2178,7 +2397,7 @@
       const body = inp.value.trim();
       if (!body) return;
       inp.value = '';
-      await fetch(`/api/tickets/${activeDrawerTicketId}/comments`, {
+      await apiFetch(`/api/tickets/${activeDrawerTicketId}/comments`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ employee_id: activeEmpId, body })
       });
@@ -2187,7 +2406,7 @@
     }
 
     async function toggleTicketStatus(ticketId, status) {
-      await fetch(`/api/tickets/${ticketId}`, {
+      await apiFetch(`/api/tickets/${ticketId}`, {
         method: 'PATCH', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ status })
       });
@@ -2198,7 +2417,7 @@
     async function submitNewTicket() {
       const summary = document.getElementById('tktSummary').value.trim();
       if (summary.length < 3) return;
-      const res = await fetch('/api/tickets', {
+      const res = await apiFetch('/api/tickets', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           employee_id: activeEmpId,
@@ -2240,7 +2459,7 @@
       document.getElementById('pendingApprovalCount').textContent = `${pendingForMe.length} pending`;
       const appList = document.getElementById('approvalsList');
       if (role === 'Employee') {
-        appList.innerHTML = `<div class="card-sub">Signed in as <strong>Employee</strong>. Switch persona to <strong>Rohan Mehta (E106 · Manager)</strong> or <strong>Vikram Joshi (E105 · HR Admin)</strong> in the left sidebar to approve or reject pending leave requests with live balance rollback.</div>`;
+        appList.innerHTML = `<div class="card-sub">Signed in as <strong>Employee</strong>. To review and approve team leave requests, sign out and authenticate as a <strong>Manager</strong> (<code>rohan.mehta@atlasdesk.io</code>) or <strong>HR Admin</strong> (<code>vikram.joshi@atlasdesk.io</code>).</div>`;
       } else if (!pendingForMe.length) {
         appList.innerHTML = `<div class="card-sub" style="color:#6ee7b7">● All caught up — zero pending leave approvals in your queue.</div>`;
       } else {
@@ -2279,7 +2498,7 @@
     }
 
     async function submitLeaveForm() {
-      const res = await fetch('/api/leaves/apply', {
+      const res = await apiFetch('/api/leaves/apply', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           employee_id: activeEmpId,
@@ -2325,7 +2544,7 @@
     }
 
     async function requestSoftware(name) {
-      const res = await fetch('/api/software/request', {
+      const res = await apiFetch('/api/software/request', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ employee_id: activeEmpId, software_name: name })
       });
@@ -2335,7 +2554,7 @@
     }
 
     async function decideLeave(requestId, decision) {
-      const res = await fetch(`/api/leaves/${requestId}/decide`, {
+      const res = await apiFetch(`/api/leaves/${requestId}/decide`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ actor_id: activeEmpId, decision })
       });
@@ -2365,7 +2584,7 @@
       fd.append('file', kbSelectedFile);
       fd.append('title', document.getElementById('kbFileTitle').value.trim());
       fd.append('employee_id', activeEmpId);
-      const res = await fetch('/api/kb/upload', { method: 'POST', body: fd });
+      const res = await apiFetch('/api/kb/upload', { method: 'POST', body: fd });
       const d = await res.json();
       if (!res.ok) { showToast(d.detail || 'Upload failed'); return; }
       kbSelectedFile = null;
@@ -2432,7 +2651,7 @@
         showToast('Enter a policy title and at least 20 characters of content.');
         return;
       }
-      const res = await fetch('/api/kb/add', {
+      const res = await apiFetch('/api/kb/add', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ title, content })
       });
@@ -2451,18 +2670,19 @@
       const emps = workspaceData.employees.filter(e =>
         !q || `${e.full_name} ${e.employee_id} ${e.department} ${e.role_title} ${e.office_location}`.toLowerCase().includes(q)
       );
-      document.getElementById('dirGrid').innerHTML = emps.map(e => `
+      document.getElementById('dirGrid').innerHTML = emps.map(e => {
+        const hasLeaveVis = e.annual_leave_remaining !== null && e.annual_leave_remaining !== undefined;
+        const isMe = e.employee_id === activeEmpId;
+        return `
         <div class="card">
-          <div class="card-title"><span>${e.full_name}</span><span class="kbd-pill">${e.employee_id}</span></div>
+          <div class="card-title"><span>${e.full_name}${isMe ? ' <span style="font-size:10px;color:#6ee7b7">(You)</span>' : ''}</span><span class="kbd-pill">${e.employee_id} · ${e.access_role || 'Employee'}</span></div>
           <div class="card-sub">${e.role_title} · ${e.department} (${e.office_location})</div>
-          <div class="card-body">Manager: <strong>${e.manager_name}</strong> · Leave left: <strong>${e.annual_leave_remaining}d</strong> annual, <strong>${e.sick_leave_remaining}d</strong> sick</div>
-          <div style="font-family:'JetBrains Mono',monospace;font-size:10px;color:#34d399">● Email, Phone, PAN &amp; Salary Protected</div>
-          <div style="display:flex;gap:6px;margin-top:4px">
-            <button class="btn btn-subtle" style="height:26px;padding:0 9px;font-size:11px" onclick="document.getElementById('personaSelect').value='${e.employee_id}';onPersonaChange('${e.employee_id}');showToast('Switched persona to ${e.full_name}')">Act as ${e.full_name.split(' ')[0]}</button>
-            <button class="btn btn-subtle" style="height:26px;padding:0 9px;font-size:11px" onclick="switchView('assistant');sendDemo('How many leave days does ${e.employee_id} have left?')">Ask Assistant →</button>
-          </div>
+          <div class="card-body">Manager: <strong>${e.manager_name}</strong> · ${hasLeaveVis ? `Leave left: <strong>${e.annual_leave_remaining}d</strong> annual, <strong>${e.sick_leave_remaining}d</strong> sick` : '<span style="color:var(--text-3)">Leave balance: Private (RBAC Protected)</span>'}</div>
+          <div style="font-family:'JetBrains Mono',monospace;font-size:10px;color:#34d399">● Personal Email, Phone, PAN &amp; Salary Protected</div>
+          ${isMe ? `<div style="display:flex;gap:6px;margin-top:4px"><button class="btn btn-subtle" style="height:26px;padding:0 9px;font-size:11px" onclick="switchView('assistant');sendDemo('How many leaves do I have left?')">Check My Leaves →</button></div>` : ''}
         </div>
-      `).join('');
+      `;
+      }).join('');
     }
 
     function renderSecurityView() {
@@ -2800,7 +3020,7 @@
         let streamed = '';
         let finalData = null;
         try {
-          const res = await fetch('/api/chat/stream', {
+          const res = await apiFetch('/api/chat/stream', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(bodyObj),
@@ -2881,7 +3101,7 @@
       box.appendChild(loader);
       box.scrollTop = box.scrollHeight;
       try {
-        const res = await fetch('/api/voice/ask', {
+        const res = await apiFetch('/api/voice/ask', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(bodyObj)
         });
@@ -3012,13 +3232,30 @@
       frame();
     }
 
-    if (authSession && authSession.user && authSession.user.employee_id) {
-      activeEmpId = authSession.user.employee_id;
+    async function bootAuthenticatedWorkspace() {
+      setLanguage(activeLang);
+      initOps3D();
+      if (authSession && authSession.token) {
+        try {
+          const r = await fetch('/api/auth/me', { headers: authHeaders() });
+          if (r.ok) {
+            const data = await r.json();
+            authSession.user = data.user;
+            activeEmpId = data.user.employee_id;
+            closeAuthGate();
+            await refreshWorkspace();
+            setLanguage(activeLang);
+            return;
+          }
+        } catch (e) {}
+      }
+      // No valid active session -> enforce mandatory Login Gate
+      authSession = null;
+      localStorage.removeItem('atlas_auth_session');
+      openAuthGate();
     }
 
-    initLiquidGLBackdrop();
-    initOps3D();
-    refreshWorkspace().then(() => setLanguage(activeLang));
+    bootAuthenticatedWorkspace();
   </script>
 </body>
 </html>

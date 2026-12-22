@@ -32,6 +32,7 @@ from mcp_server.server import (
     record_audit_event,
     register_employee_account,
     request_software_access,
+    revoke_session_token,
     save_custom_kb_doc,
     sso_authenticate,
     update_ticket_status,
@@ -234,21 +235,86 @@ async def overview() -> dict[str, Any]:
     }
 
 
+def _resolve_auth_user(authorization: str | None) -> dict[str, Any] | None:
+    """If an Authorization Bearer header is provided, cryptographically verify active server-side session."""
+    if not authorization:
+        return None
+    token = authorization.replace("Bearer ", "").replace("bearer ", "").strip()
+    if not token:
+        raise HTTPException(status_code=401, detail="Missing session token. Please sign in.")
+    user = verify_session_token(token)
+    if not user:
+        raise HTTPException(status_code=401, detail="Session expired or revoked. Please sign in again.")
+    return user
+
+
 @app.get("/api/workspace")
-async def workspace() -> dict[str, Any]:
-    """Full Atlas Desk v3 workspace snapshot powering all 7 tabs."""
+async def workspace(authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    """RBAC-scoped Atlas Desk workspace snapshot powering all tabs."""
+    auth_user = _resolve_auth_user(authorization)
     agent = get_agent()
     audits = get_audit_events(50)
     blocked_cnt = sum(1 for a in audits if a.get("blocked"))
     srv_llm = _active_server_llm_name()
+
+    employees = _fetch_employees()
+    assets = get_all_assets()
+    tickets = _fetch_tickets()
+    leave_requests = get_leave_requests(50)
+    ticket_comments = get_ticket_comments()
+
+    # Enforce strict RBAC data scoping when accessed by an authenticated session
+    if auth_user:
+        uid = auth_user["employee_id"]
+        role = auth_user.get("access_role", "Employee")
+        if role == "Employee":
+            # Public directory stays visible, but private leave balances of other employees are stripped
+            scoped_emps = []
+            for e in employees:
+                if e["employee_id"] == uid:
+                    scoped_emps.append(e)
+                else:
+                    red = dict(e)
+                    for k in ("annual_leave_total", "annual_leave_used", "annual_leave_remaining",
+                              "sick_leave_total", "sick_leave_used", "sick_leave_remaining",
+                              "casual_leave_total", "casual_leave_used", "casual_leave_remaining"):
+                        red[k] = None
+                    scoped_emps.append(red)
+            employees = scoped_emps
+            assets = [a for a in assets if a["employee_id"] == uid]
+            tickets = [t for t in tickets if t["employee_id"] == uid]
+            allowed_tids = {t["ticket_id"] for t in tickets}
+            ticket_comments = [c for c in ticket_comments if c["ticket_id"] in allowed_tids]
+            leave_requests = [r for r in leave_requests if r["employee_id"] == uid]
+        elif role == "Manager":
+            team_ids = {uid} | {e["employee_id"] for e in employees if e.get("manager_id") == uid}
+            scoped_emps = []
+            for e in employees:
+                if e["employee_id"] in team_ids:
+                    scoped_emps.append(e)
+                else:
+                    red = dict(e)
+                    for k in ("annual_leave_total", "annual_leave_used", "annual_leave_remaining",
+                              "sick_leave_total", "sick_leave_used", "sick_leave_remaining",
+                              "casual_leave_total", "casual_leave_used", "casual_leave_remaining"):
+                        red[k] = None
+                    scoped_emps.append(red)
+            employees = scoped_emps
+            assets = [a for a in assets if a["employee_id"] in team_ids]
+            tickets = [t for t in tickets if t["employee_id"] in team_ids]
+            allowed_tids = {t["ticket_id"] for t in tickets}
+            ticket_comments = [c for c in ticket_comments if c["ticket_id"] in allowed_tids]
+            leave_requests = [r for r in leave_requests if r["employee_id"] in team_ids]
+
     return {
+        "authenticated_user": auth_user,
         "documents": agent.rag.list_documents(),
         "rag_chunks": agent.rag.collection.count(),
-        "employees": _fetch_employees(),
-        "assets": get_all_assets(),
-        "tickets": _fetch_tickets(),
-        "ticket_comments": get_ticket_comments(),
-        "leave_requests": get_leave_requests(50),
+        "employees": employees,
+        "assets": assets,
+        "tickets": tickets,
+        "ticket_comments": ticket_comments,
+        "leave_requests": leave_requests,
         "holidays": HOLIDAYS_2026_2027,
         "software_catalog": SOFTWARE_CATALOG,
         "audit_events": audits,
@@ -264,7 +330,9 @@ async def workspace() -> dict[str, Any]:
     }
 
 
-async def _handle_ask(req: AskRequest, channel: str) -> dict[str, Any]:
+async def _handle_ask(req: AskRequest, channel: str, authorization: str | None = None) -> dict[str, Any]:
+    auth_user = _resolve_auth_user(authorization)
+    effective_emp_id = auth_user["employee_id"] if auth_user else req.employee_id
     t0 = time.perf_counter()
     override = None
     if req.api_key:
@@ -272,7 +340,7 @@ async def _handle_ask(req: AskRequest, channel: str) -> dict[str, Any]:
     res = await get_agent().ask(
         req.query,
         channel=channel,
-        active_employee_id=req.employee_id,
+        active_employee_id=effective_emp_id,
         history=req.history,
         llm_override=override,
         language=req.language or "en",
@@ -280,7 +348,7 @@ async def _handle_ask(req: AskRequest, channel: str) -> dict[str, Any]:
     latency_ms = round((time.perf_counter() - t0) * 1000)
     res["latency_ms"] = latency_ms
     record_audit_event(
-        employee_id=req.employee_id or "E102",
+        employee_id=effective_emp_id or "E102",
         channel=channel,
         query_preview=req.query,
         route=res.get("route", ""),
@@ -293,13 +361,15 @@ async def _handle_ask(req: AskRequest, channel: str) -> dict[str, Any]:
 
 
 @app.post("/api/chat")
-async def chat(req: AskRequest) -> dict[str, Any]:
-    return await _handle_ask(req, channel="text")
+async def chat(req: AskRequest, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    return await _handle_ask(req, channel="text", authorization=authorization)
 
 
 @app.post("/api/chat/stream")
-async def chat_stream(req: AskRequest) -> StreamingResponse:
+async def chat_stream(req: AskRequest, authorization: str | None = Header(default=None)) -> StreamingResponse:
     """Server-Sent Events (SSE) token-by-token streaming endpoint for Chat & Voice."""
+    auth_user = _resolve_auth_user(authorization)
+    effective_emp_id = auth_user["employee_id"] if auth_user else req.employee_id
     t0 = time.perf_counter()
     override = None
     if req.api_key:
@@ -309,7 +379,7 @@ async def chat_stream(req: AskRequest) -> StreamingResponse:
     state = await agent.prepare_context(
         req.query,
         channel="text",
-        active_employee_id=req.employee_id,
+        active_employee_id=effective_emp_id,
         history=req.history,
         llm_override=override,
         language=req.language or "en",
@@ -353,7 +423,7 @@ async def chat_stream(req: AskRequest) -> StreamingResponse:
                 "latency_ms": latency_ms,
             }
             record_audit_event(
-                employee_id=req.employee_id or "E102",
+                employee_id=effective_emp_id or "E102",
                 channel="text",
                 query_preview=req.query,
                 route=payload["route"],
@@ -405,7 +475,7 @@ async def chat_stream(req: AskRequest) -> StreamingResponse:
             "latency_ms": latency_ms,
         }
         record_audit_event(
-            employee_id=req.employee_id or "E102",
+            employee_id=effective_emp_id or "E102",
             channel="text",
             query_preview=req.query,
             route=payload["route"],
@@ -420,9 +490,9 @@ async def chat_stream(req: AskRequest) -> StreamingResponse:
 
 
 @app.post("/api/voice/ask")
-async def voice_ask(req: AskRequest) -> dict[str, Any]:
+async def voice_ask(req: AskRequest, authorization: str | None = Header(default=None)) -> dict[str, Any]:
     """Voice endpoint: runs transcribed speech through the EXACT same LangGraph + Guardrails pipeline."""
-    return await _handle_ask(req, channel="voice")
+    return await _handle_ask(req, channel="voice", authorization=authorization)
 
 
 @app.get("/api/tickets")
@@ -434,12 +504,15 @@ async def list_tickets() -> dict[str, Any]:
 
 
 @app.post("/api/tickets")
-async def api_create_ticket(req: CreateTicketRequest) -> dict[str, Any]:
-    return json.loads(create_ticket(req.employee_id, req.category, req.summary, req.priority, actor_id=req.employee_id))
+async def api_create_ticket(req: CreateTicketRequest, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    auth_user = _resolve_auth_user(authorization)
+    eid = auth_user["employee_id"] if auth_user else req.employee_id
+    return json.loads(create_ticket(eid, req.category, req.summary, req.priority, actor_id=eid))
 
 
 @app.patch("/api/tickets/{ticket_id}")
-async def api_update_ticket(ticket_id: str, req: UpdateTicketRequest) -> dict[str, Any]:
+async def api_update_ticket(ticket_id: str, req: UpdateTicketRequest, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    _resolve_auth_user(authorization)
     return update_ticket_status(ticket_id, req.status)
 
 
@@ -449,31 +522,41 @@ async def api_list_comments(ticket_id: str) -> dict[str, Any]:
 
 
 @app.post("/api/tickets/{ticket_id}/comments")
-async def api_add_comment(ticket_id: str, req: TicketCommentRequest) -> dict[str, Any]:
-    emp = get_employee_brief(req.employee_id)
-    author = f"{emp['full_name']} ({emp['access_role']})" if emp else req.employee_id
+async def api_add_comment(ticket_id: str, req: TicketCommentRequest, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    auth_user = _resolve_auth_user(authorization)
+    eid = auth_user["employee_id"] if auth_user else req.employee_id
+    emp = get_employee_brief(eid)
+    author = f"{emp['full_name']} ({emp['access_role']})" if emp else eid
     return add_ticket_comment(ticket_id, author, req.body)
 
 
 @app.post("/api/leaves/apply")
-async def api_apply_leave(req: ApplyLeaveRequest) -> dict[str, Any]:
-    return json.loads(apply_leave(req.employee_id, req.leave_type, req.days, req.start_date, req.reason, actor_id=req.employee_id))
+async def api_apply_leave(req: ApplyLeaveRequest, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    auth_user = _resolve_auth_user(authorization)
+    eid = auth_user["employee_id"] if auth_user else req.employee_id
+    return json.loads(apply_leave(eid, req.leave_type, req.days, req.start_date, req.reason, actor_id=eid))
 
 
 @app.post("/api/leaves/{request_id}/decide")
-async def api_decide_leave(request_id: str, req: DecideLeaveRequest) -> dict[str, Any]:
-    return decide_leave_request(request_id, req.actor_id, req.decision)
+async def api_decide_leave(request_id: str, req: DecideLeaveRequest, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    auth_user = _resolve_auth_user(authorization)
+    actor = auth_user["employee_id"] if auth_user else req.actor_id
+    return decide_leave_request(request_id, actor, req.decision)
 
 
 @app.post("/api/software/request")
-async def api_request_software(req: SoftwareAccessRequest) -> dict[str, Any]:
-    return json.loads(request_software_access(req.employee_id, req.software_name, req.justification, actor_id=req.employee_id))
+async def api_request_software(req: SoftwareAccessRequest, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    auth_user = _resolve_auth_user(authorization)
+    eid = auth_user["employee_id"] if auth_user else req.employee_id
+    return json.loads(request_software_access(eid, req.software_name, req.justification, actor_id=eid))
 
 
 @app.post("/api/kb/add")
-async def api_add_policy_doc(req: AddPolicyDocRequest) -> dict[str, Any]:
+async def api_add_policy_doc(req: AddPolicyDocRequest, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    auth_user = _resolve_auth_user(authorization)
+    eid = auth_user["employee_id"] if auth_user else req.employee_id
     doc = get_agent().rag.add_document(title=req.title, content=req.content, custom=True)
-    save_custom_kb_doc(doc["filename"], doc["title"], doc["content"], uploaded_by=req.employee_id)
+    save_custom_kb_doc(doc["filename"], doc["title"], doc["content"], uploaded_by=eid)
     return {"added": True, "document": doc, "total_chunks": get_agent().rag.collection.count()}
 
 
@@ -482,8 +565,11 @@ async def api_upload_policy_file(
     file: UploadFile = File(...),
     title: str = Form(""),
     employee_id: str = Form("E102"),
+    authorization: str | None = Header(default=None),
 ) -> dict[str, Any]:
     """Parse uploaded PDF, DOCX, MD, or TXT file and index immediately into live RAG store."""
+    auth_user = _resolve_auth_user(authorization)
+    eid = auth_user["employee_id"] if auth_user else employee_id
     fname = file.filename or "uploaded_policy.txt"
     ext = Path(fname).suffix.lower()
     if ext not in {".pdf", ".docx", ".md", ".txt"}:
@@ -500,7 +586,7 @@ async def api_upload_policy_file(
 
     clean_title = title.strip() or Path(fname).stem.replace("_", " ").replace("-", " ").title()
     doc = get_agent().rag.add_document(title=clean_title, content=extracted, custom=True)
-    save_custom_kb_doc(doc["filename"], doc["title"], doc["content"], uploaded_by=employee_id)
+    save_custom_kb_doc(doc["filename"], doc["title"], doc["content"], uploaded_by=eid)
     return {"added": True, "document": doc, "total_chunks": get_agent().rag.collection.count()}
 
 
@@ -553,11 +639,17 @@ async def api_auth_sso(req: SSOLoginRequest) -> dict[str, Any]:
 
 @app.get("/api/auth/me")
 async def api_auth_me(authorization: str | None = Header(default=None)) -> dict[str, Any]:
-    token = (authorization or "").replace("Bearer ", "").strip()
-    user = verify_session_token(token)
+    user = _resolve_auth_user(authorization)
     if not user:
-        raise HTTPException(status_code=401, detail="Invalid or expired session token.")
+        raise HTTPException(status_code=401, detail="Not authenticated. Please sign in.")
     return {"authenticated": True, "user": user}
+
+
+@app.post("/api/auth/logout")
+async def api_auth_logout(authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    token = (authorization or "").replace("Bearer ", "").replace("bearer ", "").strip()
+    revoked = revoke_session_token(token) if token else False
+    return {"logged_out": True, "revoked": revoked}
 
 
 @app.post("/api/guardrails/test")

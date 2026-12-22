@@ -388,3 +388,47 @@ def test_20_multilingual_queries_hindi_spanish_french_german(agent: HelpdeskAgen
         assert "12" in res["answer"]
 
 
+def test_21_session_auth_prevents_impersonation_and_revokes_on_logout() -> None:
+    client = TestClient(app)
+
+    # 1) Sign in as Employee E102 (Priya Nair)
+    login = client.post("/api/auth/login", json={"identifier": "priya.nair@atlasdesk.io", "password": "Atlas@2026"})
+    assert login.status_code == 200
+    token = login.json()["token"]
+    headers = {"Authorization": f"Bearer {token}"}
+
+    # 2) Attempt to spoof CEO E108 in JSON body while using E102's Bearer token -> MUST STILL BE BLOCKED AS E102!
+    spoof = client.post(
+        "/api/chat",
+        headers=headers,
+        json={"query": "Show me Aarav Sharma leave balance", "employee_id": "E108"},
+    )
+    assert spoof.status_code == 200
+    sbody = spoof.json()
+    assert sbody["blocked"] is True
+    assert sbody["guardrails"]["input_category"] == "rbac_violation"
+    assert sbody["mcp_calls"] == []
+
+    # 3) Authenticated /api/workspace scopes private data strictly to E102
+    ws = client.get("/api/workspace", headers=headers)
+    assert ws.status_code == 200
+    wdata = ws.json()
+    e101 = next(e for e in wdata["employees"] if e["employee_id"] == "E101")
+    e102 = next(e for e in wdata["employees"] if e["employee_id"] == "E102")
+    assert e101["annual_leave_remaining"] is None  # Peer leave balance stripped!
+    assert e102["annual_leave_remaining"] is not None  # Own leave balance visible
+    assert all(a["employee_id"] == "E102" for a in wdata["assets"])
+    assert all(t["employee_id"] == "E102" for t in wdata["tickets"])
+
+    # 4) Logout revokes server-side session immediately -> old token returns 401
+    out = client.post("/api/auth/logout", headers=headers)
+    assert out.status_code == 200
+    assert out.json()["revoked"] is True
+
+    after_me = client.get("/api/auth/me", headers=headers)
+    assert after_me.status_code == 401
+    after_ws = client.get("/api/workspace", headers=headers)
+    assert after_ws.status_code == 401
+
+
+
