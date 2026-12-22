@@ -910,6 +910,117 @@
       }
     }
 
+    function buildStudioEquirectEnv(renderer) {
+      // Smooth photographic studio dome (soft curved overhead silk softboxes + cool horizon + warm rim — zero boxy reflections)
+      const c = document.createElement('canvas');
+      c.width = 1024; c.height = 512;
+      const ctx = c.getContext('2d');
+
+      // Deep luxury studio gradient base
+      const bg = ctx.createLinearGradient(0, 0, 0, 512);
+      bg.addColorStop(0.0, '#1e2536');
+      bg.addColorStop(0.32, '#2d374c');
+      bg.addColorStop(0.50, '#111520');
+      bg.addColorStop(0.72, '#0a0d14');
+      bg.addColorStop(1.0, '#050609');
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, 1024, 512);
+
+      // Soft curved overhead key strip softbox
+      const addGlow = (x, y, rx, ry, r, g, b, a) => {
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.scale(rx / 100, ry / 100);
+        const grd = ctx.createRadialGradient(0, 0, 2, 0, 0, 100);
+        grd.addColorStop(0, `rgba(${r},${g},${b},${a})`);
+        grd.addColorStop(0.45, `rgba(${r},${g},${b},${a * 0.42})`);
+        grd.addColorStop(1, `rgba(${r},${g},${b},0)`);
+        ctx.fillStyle = grd;
+        ctx.beginPath();
+        ctx.arc(0, 0, 100, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      };
+      addGlow(512, 85, 360, 75, 255, 255, 255, 0.95);   // Overhead silk strip
+      addGlow(210, 190, 180, 110, 186, 220, 255, 0.72); // Cool studio left rim
+      addGlow(820, 200, 175, 105, 224, 242, 254, 0.65); // Silver-white right fill
+      addGlow(512, 275, 420, 35, 148, 163, 184, 0.25);  // Subtle metallic horizon band
+
+      const tex = new THREE.CanvasTexture(c);
+      tex.mapping = THREE.EquirectangularReflectionMapping;
+      tex.colorSpace = THREE.SRGBColorSpace;
+      const pmrem = new THREE.PMREMGenerator(renderer);
+      const envRT = pmrem.fromEquirectangular(tex);
+      tex.dispose();
+      pmrem.dispose();
+      return envRT.texture;
+    }
+
+    function makeFloorTexture() {
+      const c = document.createElement('canvas');
+      c.width = 1024; c.height = 1024;
+      const ctx = c.getContext('2d');
+      ctx.clearRect(0, 0, 1024, 1024);
+
+      const cx = 512, cy = 512;
+      // Soft architectural studio floor vignette
+      const base = ctx.createRadialGradient(cx, cy, 40, cx, cy, 490);
+      base.addColorStop(0, 'rgba(30, 41, 59, 0.34)');
+      base.addColorStop(0.55, 'rgba(15, 23, 42, 0.16)');
+      base.addColorStop(1, 'rgba(7, 7, 10, 0)');
+      ctx.fillStyle = base;
+      ctx.fillRect(0, 0, 1024, 1024);
+
+      // Precision engraved radial telemetry rings & subtle hairline ticks
+      [155, 250, 365, 455].forEach((r, idx) => {
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        ctx.strokeStyle = idx === 1 ? 'rgba(148, 163, 184, 0.22)' : 'rgba(148, 163, 184, 0.10)';
+        ctx.lineWidth = idx === 1 ? 1.6 : 1;
+        ctx.stroke();
+      });
+      for (let i = 0; i < 72; i++) {
+        const a = (i / 72) * Math.PI * 2;
+        const r1 = i % 6 === 0 ? 236 : 244;
+        ctx.beginPath();
+        ctx.moveTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1);
+        ctx.lineTo(cx + Math.cos(a) * 250, cy + Math.sin(a) * 250);
+        ctx.strokeStyle = i % 6 === 0 ? 'rgba(226, 232, 240, 0.24)' : 'rgba(148, 163, 184, 0.11)';
+        ctx.lineWidth = i % 6 === 0 ? 1.5 : 1;
+        ctx.stroke();
+      }
+      const tex = new THREE.CanvasTexture(c);
+      tex.anisotropy = 8;
+      return tex;
+    }
+
+    function makeGlowSpriteTex(r, g, b) {
+      const c = document.createElement('canvas');
+      c.width = 128; c.height = 128;
+      const ctx = c.getContext('2d');
+      const grd = ctx.createRadialGradient(64, 64, 2, 64, 64, 62);
+      grd.addColorStop(0, `rgba(255,255,255,1)`);
+      grd.addColorStop(0.28, `rgba(${r},${g},${b},0.85)`);
+      grd.addColorStop(0.65, `rgba(${r},${g},${b},0.22)`);
+      grd.addColorStop(1, `rgba(${r},${g},${b},0)`);
+      ctx.fillStyle = grd;
+      ctx.fillRect(0, 0, 128, 128);
+      return new THREE.CanvasTexture(c);
+    }
+
+    function makeShadowTex() {
+      const c = document.createElement('canvas');
+      c.width = 128; c.height = 128;
+      const ctx = c.getContext('2d');
+      const grd = ctx.createRadialGradient(64, 64, 8, 64, 64, 60);
+      grd.addColorStop(0, 'rgba(0,0,0,0.72)');
+      grd.addColorStop(0.6, 'rgba(0,0,0,0.28)');
+      grd.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = grd;
+      ctx.fillRect(0, 0, 128, 128);
+      return new THREE.CanvasTexture(c);
+    }
+
     function initOps3D() {
       if (typeof THREE === 'undefined') return;
       const canvas = document.getElementById('ops-canvas');
@@ -917,121 +1028,234 @@
       const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true, powerPreference: 'high-performance' });
       renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
       renderer.setSize(stage.clientWidth, stage.clientHeight);
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 1.22;
 
       const scene = new THREE.Scene();
-      const camera = new THREE.PerspectiveCamera(34, stage.clientWidth / stage.clientHeight, 0.1, 100);
-      camera.position.set(0, 1.35, 5.1);
-      camera.lookAt(0, -0.05, 0);
+      scene.environment = buildStudioEquirectEnv(renderer);
+
+      const camera = new THREE.PerspectiveCamera(32, stage.clientWidth / stage.clientHeight, 0.1, 100);
+      camera.position.set(0, 1.85, 5.45);
+      camera.lookAt(0, -0.08, 0);
 
       const rig = new THREE.Group();
       scene.add(rig);
 
-      // Subtle architectural blueprint grid floor
-      const grid = new THREE.GridHelper(6.5, 16, 0x262636, 0x161620);
-      grid.position.y = -0.95;
-      rig.add(grid);
-
-      // Lighting
-      scene.add(new THREE.AmbientLight(0xdbeafe, 0.75));
-      const keyLight = new THREE.DirectionalLight(0xffffff, 1.8);
-      keyLight.position.set(4, 6, 5);
+      // Studio Three-Point PBR Lighting
+      scene.add(new THREE.HemisphereLight(0xe2e8f0, 0x090a0f, 0.55));
+      const keyLight = new THREE.DirectionalLight(0xffffff, 2.2);
+      keyLight.position.set(4.5, 7, 4.5);
       scene.add(keyLight);
-      const accentLight = new THREE.PointLight(0x38bdf8, 2.8, 12);
-      accentLight.position.set(0, 0.5, 0);
-      rig.add(accentLight);
+      const rimLight = new THREE.DirectionalLight(0x93c5fd, 1.35);
+      rimLight.position.set(-5, 3, -3.5);
+      scene.add(rimLight);
+      const coreLight = new THREE.PointLight(0x38bdf8, 3.2, 8);
+      coreLight.position.set(0, 0.35, 0);
+      rig.add(coreLight);
 
-      // CENTER: Security Shield Vault Core (Glass Octahedron + Hexagonal Defense Shell)
-      const vaultCoreMat = new THREE.MeshPhysicalMaterial({
-        color: 0x1e293b, emissive: 0x0f172a, metalness: 0.45, roughness: 0.15,
-        clearcoat: 1.0, transparent: true, opacity: 0.92
+      // Satin Engraved Architectural Floor Disc (replaces flat wireframe grid!)
+      const floorMesh = new THREE.Mesh(
+        new THREE.PlaneGeometry(7.2, 7.2),
+        new THREE.MeshBasicMaterial({ map: makeFloorTexture(), transparent: true, depthWrite: false })
+      );
+      floorMesh.rotation.x = -Math.PI / 2;
+      floorMesh.position.y = -0.82;
+      rig.add(floorMesh);
+
+      const shadowTex = makeShadowTex();
+      const addContactShadow = (x, z, size) => {
+        const s = new THREE.Mesh(
+          new THREE.PlaneGeometry(size, size),
+          new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, depthWrite: false })
+        );
+        s.rotation.x = -Math.PI / 2;
+        s.position.set(x, -0.81, z);
+        rig.add(s);
+      };
+
+      // Shared Photorealistic Materials (Anodized Titanium, Brushed Silver, Optical Crystal Glass)
+      const titaniumDark = new THREE.MeshPhysicalMaterial({
+        color: 0x1a1e28, metalness: 0.88, roughness: 0.24, clearcoat: 0.45, clearcoatRoughness: 0.22, envMapIntensity: 1.5
       });
-      const vaultCore = new THREE.Mesh(new THREE.OctahedronGeometry(0.62, 0), vaultCoreMat);
-      rig.add(vaultCore);
-
-      const shieldShellMat = new THREE.MeshBasicMaterial({
-        color: 0x38bdf8, wireframe: true, transparent: true, opacity: 0.34
+      const brushedSilver = new THREE.MeshPhysicalMaterial({
+        color: 0xcbd5e1, metalness: 0.94, roughness: 0.16, clearcoat: 0.7, clearcoatRoughness: 0.12, envMapIntensity: 1.7
       });
-      const shieldShell = new THREE.Mesh(new THREE.IcosahedronGeometry(0.92, 1), shieldShellMat);
-      rig.add(shieldShell);
+      const opticalGlass = new THREE.MeshPhysicalMaterial({
+        color: 0xe0f2fe, metalness: 0.05, roughness: 0.06,
+        transmission: 0.84, thickness: 1.3, ior: 1.52,
+        clearcoat: 1.0, clearcoatRoughness: 0.04, envMapIntensity: 1.9, transparent: true
+      });
 
-      // Horizontal precision guardrail ring
-      const guardRingMat = new THREE.MeshBasicMaterial({ color: 0x10b981, transparent: true, opacity: 0.38 });
-      const guardRing = new THREE.Mesh(new THREE.TorusGeometry(1.18, 0.012, 16, 120), guardRingMat);
-      guardRing.rotation.x = Math.PI / 2;
-      rig.add(guardRing);
+      // ================= CENTER HERO: MACHINED TITANIUM & OPTICAL GLASS SECURITY VAULT =================
+      addContactShadow(0, 0, 2.35);
 
-      // 4 RELEVANT ENTERPRISE SYSTEM NODES (HR Docs, IT Assets, Tickets, Directory)
+      // Multi-tier machined hardware base plinth
+      const baseLower = new THREE.Mesh(new THREE.CylinderGeometry(0.92, 1.02, 0.14, 64), titaniumDark);
+      baseLower.position.y = -0.74;
+      rig.add(baseLower);
+
+      const baseCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.74, 0.82, 0.09, 64), brushedSilver);
+      baseCollar.position.y = -0.63;
+      rig.add(baseCollar);
+
+      // Recessed LED telemetry ring around hardware pedestal
+      const ledRingMat = new THREE.MeshBasicMaterial({ color: 0x10b981 });
+      const ledRing = new THREE.Mesh(new THREE.TorusGeometry(0.79, 0.015, 16, 96), ledRingMat);
+      ledRing.rotation.x = Math.PI / 2;
+      ledRing.position.y = -0.60;
+      rig.add(ledRing);
+
+      // Central Optical Crystal Vault Core (smooth high-res glass shell + floating machined inner core)
+      const vaultGroup = new THREE.Group();
+      vaultGroup.position.y = 0.08;
+      rig.add(vaultGroup);
+
+      const innerCoreMat = new THREE.MeshPhysicalMaterial({
+        color: 0x94a3b8, metalness: 0.92, roughness: 0.14,
+        emissive: 0x0c4a6e, emissiveIntensity: 0.85, clearcoat: 1.0, envMapIntensity: 1.8
+      });
+      const innerCore = new THREE.Mesh(new THREE.OctahedronGeometry(0.36, 1), innerCoreMat);
+      vaultGroup.add(innerCore);
+
+      // Polished optical crystal housing sphere (high subdivision smooth glass)
+      const crystalHousing = new THREE.Mesh(new THREE.SphereGeometry(0.60, 64, 64), opticalGlass);
+      vaultGroup.add(crystalHousing);
+
+      // Dual precision machined brushed-titanium gimbal rings with specular chamfer
+      const gimbal1 = new THREE.Mesh(new THREE.TorusGeometry(0.78, 0.024, 24, 140), brushedSilver);
+      gimbal1.rotation.set(Math.PI / 2.25, 0.28, 0);
+      vaultGroup.add(gimbal1);
+
+      const gimbal2 = new THREE.Mesh(new THREE.TorusGeometry(0.93, 0.016, 20, 140), titaniumDark);
+      gimbal2.rotation.set(Math.PI / 1.82, -0.42, 0.18);
+      vaultGroup.add(gimbal2);
+
+      // Subtle Fresnel Energy Shield Dome (materializes sharply during Guardrail Threat Deflection!)
+      const shieldDomeMat = new THREE.ShaderMaterial({
+        transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
+        uniforms: {
+          uColor: { value: new THREE.Color(0x38bdf8) },
+          uAlpha: { value: 0.14 },
+        },
+        vertexShader: `
+          varying vec3 vN; varying vec3 vV;
+          void main() {
+            vec4 wp = modelMatrix * vec4(position, 1.0);
+            vN = normalize(mat3(modelMatrix) * normal);
+            vV = normalize(cameraPosition - wp.xyz);
+            gl_Position = projectionMatrix * viewMatrix * wp;
+          }
+        `,
+        fragmentShader: `
+          uniform vec3 uColor; uniform float uAlpha;
+          varying vec3 vN; varying vec3 vV;
+          void main() {
+            float fres = pow(1.0 - abs(dot(normalize(vN), normalize(vV))), 3.0);
+            gl_FragColor = vec4(uColor, fres * uAlpha);
+          }
+        `
+      });
+      const shieldDome = new THREE.Mesh(new THREE.SphereGeometry(1.04, 48, 48), shieldDomeMat);
+      vaultGroup.add(shieldDome);
+
+      // ================= 4 TACTILE MINI-HARDWARE SYSTEM MODULES + GLASS FIBER CONDUITS =================
       const nodeSpecs = [
-        { key: 'hr',     pos: new THREE.Vector3(-1.85,  0.38, -0.45), color: 0x60a5fa, shape: 'docs' },
-        { key: 'it',     pos: new THREE.Vector3( 1.85,  0.38, -0.45), color: 0x34d399, shape: 'box' },
-        { key: 'ticket', pos: new THREE.Vector3( 1.55, -0.28,  1.15), color: 0xfbbf24, shape: 'torus' },
-        { key: 'dir',    pos: new THREE.Vector3(-1.55, -0.28,  1.15), color: 0x94a3b8, shape: 'prism' },
+        { key: 'hr',     pos: new THREE.Vector3(-1.95, -0.05, -0.55), color: 0x60a5fa, rgb: [96,165,250],  kind: 'dossier' },
+        { key: 'it',     pos: new THREE.Vector3( 1.95, -0.05, -0.55), color: 0x34d399, rgb: [52,211,153],  kind: 'server'  },
+        { key: 'ticket', pos: new THREE.Vector3( 1.65, -0.18,  1.15), color: 0xfbbf24, rgb: [251,191,36],  kind: 'workflow'},
+        { key: 'dir',    pos: new THREE.Vector3(-1.65, -0.18,  1.15), color: 0x38bdf8, rgb: [56,189,248],  kind: 'badge'   },
       ];
 
       const nodeMeshes = {};
       nodeSpecs.forEach(spec => {
+        addContactShadow(spec.pos.x, spec.pos.z, 0.92);
+
+        // Grounded machined titanium dock puck under each module
+        const puck = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.36, 0.07, 40), titaniumDark);
+        puck.position.set(spec.pos.x, -0.77, spec.pos.z);
+        rig.add(puck);
+
+        const puckLedMat = new THREE.MeshBasicMaterial({ color: spec.color, transparent: true, opacity: 0.72 });
+        const puckLed = new THREE.Mesh(new THREE.TorusGeometry(0.30, 0.009, 12, 48), puckLedMat);
+        puckLed.rotation.x = Math.PI / 2;
+        puckLed.position.set(spec.pos.x, -0.73, spec.pos.z);
+        rig.add(puckLed);
+
+        // Floating realistic tactile hardware object
         const grp = new THREE.Group();
         grp.position.copy(spec.pos);
-
-        let mesh;
-        const mMat = new THREE.MeshStandardMaterial({
-          color: 0x1f2430, emissive: spec.color, emissiveIntensity: 0.22,
-          metalness: 0.65, roughness: 0.25
+        const accentMat = new THREE.MeshPhysicalMaterial({
+          color: 0x1e2433, metalness: 0.82, roughness: 0.2,
+          emissive: spec.color, emissiveIntensity: 0.24, clearcoat: 0.9, envMapIntensity: 1.5
         });
-        if (spec.shape === 'docs') {
-          // Stacked policy handbook slabs
-          mesh = new THREE.Group();
+        const edgeGlowMat = new THREE.MeshBasicMaterial({ color: spec.color });
+
+        const mesh = new THREE.Group();
+        if (spec.kind === 'dossier') {
+          // 3 sleek frosted glass handbook plates with illuminated spine trim
           for (let i = 0; i < 3; i++) {
-            const slab = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.07, 0.32), mMat);
-            slab.position.y = (i - 1) * 0.12;
-            mesh.add(slab);
+            const plate = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.048, 0.30), i === 1 ? opticalGlass : accentMat);
+            plate.position.y = (i - 1) * 0.105;
+            mesh.add(plate);
+            const trim = new THREE.Mesh(new THREE.BoxGeometry(0.43, 0.012, 0.02), edgeGlowMat);
+            trim.position.set(0, (i - 1) * 0.105, 0.15);
+            mesh.add(trim);
           }
-        } else if (spec.shape === 'box') {
-          mesh = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.36, 0.36), mMat);
-        } else if (spec.shape === 'torus') {
-          mesh = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.06, 14, 48), mMat);
+        } else if (spec.kind === 'server') {
+          // Machined aluminum IT server blade / hardware monolith with emerald LED bar
+          const body = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.42, 0.26), titaniumDark);
+          const cap = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.04, 0.28), brushedSilver);
+          cap.position.y = 0.21;
+          const strip = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.022, 0.02), edgeGlowMat);
+          strip.position.set(0, 0.08, 0.132);
+          const strip2 = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.018, 0.02), edgeGlowMat);
+          strip2.position.set(-0.04, -0.02, 0.132);
+          mesh.add(body, cap, strip, strip2);
+        } else if (spec.kind === 'workflow') {
+          // Precision beveled titanium ticket core with glowing halo
+          const cyl = new THREE.Mesh(new THREE.CylinderGeometry(0.20, 0.22, 0.24, 48), titaniumDark);
+          const rim = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.018, 16, 64), edgeGlowMat);
+          rim.rotation.x = Math.PI / 2;
+          const cap = new THREE.Mesh(new THREE.SphereGeometry(0.14, 32, 32), opticalGlass);
+          cap.position.y = 0.14;
+          mesh.add(cyl, rim, cap);
         } else {
-          mesh = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.36, 6), mMat);
+          // Brushed silver identity prism + glowing verification lens
+          const frame = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.21, 0.34, 6), brushedSilver);
+          const lens = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.015, 16, 48), edgeGlowMat);
+          lens.rotation.x = Math.PI / 2;
+          mesh.add(frame, lens);
         }
         grp.add(mesh);
-
-        // Subtle node halo ring
-        const halo = new THREE.Mesh(
-          new THREE.RingGeometry(0.34, 0.37, 32),
-          new THREE.MeshBasicMaterial({ color: spec.color, side: THREE.DoubleSide, transparent: true, opacity: 0.32 })
-        );
-        halo.rotation.x = Math.PI / 2;
-        halo.position.y = -0.26;
-        grp.add(halo);
         rig.add(grp);
 
-        // Optical fiber bridge connecting Security Vault Core -> System Module
-        const curve = new THREE.QuadraticBezierCurve3(
-          new THREE.Vector3(0, 0, 0),
-          new THREE.Vector3(spec.pos.x * 0.5, spec.pos.y + 0.38, spec.pos.z * 0.5),
-          spec.pos.clone()
-        );
-        const lineGeo = new THREE.BufferGeometry().setFromPoints(curve.getPoints(28));
-        const lineMat = new THREE.LineBasicMaterial({ color: spec.color, transparent: true, opacity: 0.32 });
-        const line = new THREE.Line(lineGeo, lineMat);
-        rig.add(line);
+        // Real 3D Glass Fiber-Optic Conduit Tube (replaces thin 1px Line!)
+        const startPt = new THREE.Vector3(spec.pos.x * 0.42, -0.62, spec.pos.z * 0.42);
+        const midPt = new THREE.Vector3(spec.pos.x * 0.72, -0.45, spec.pos.z * 0.72);
+        const endPt = new THREE.Vector3(spec.pos.x, -0.72, spec.pos.z);
+        const curve = new THREE.QuadraticBezierCurve3(startPt, midPt, endPt);
+        const tubeMat = new THREE.MeshPhysicalMaterial({
+          color: spec.color, emissive: spec.color, emissiveIntensity: 0.32,
+          roughness: 0.15, metalness: 0.2, transparent: true, opacity: 0.42
+        });
+        const conduit = new THREE.Mesh(new THREE.TubeGeometry(curve, 32, 0.016, 10, false), tubeMat);
+        rig.add(conduit);
 
-        nodeMeshes[spec.key] = { grp, mesh, mat: mMat, lineMat, curve, color: spec.color };
+        const glowTex = makeGlowSpriteTex(...spec.rgb);
+        nodeMeshes[spec.key] = { grp, mesh, mat: accentMat, tubeMat, puckLedMat, curve, color: spec.color, glowTex };
       });
 
-      // Live Data Packet / Threat Deflection Particles
-      const packetGeo = new THREE.SphereGeometry(0.048, 12, 12);
+      const redGlowTex = makeGlowSpriteTex(239, 68, 68);
       function spawnBurst(mode) {
         if (mode === 'blocked') {
-          // Spawn crimson attack bolts that hit the outer shield and bounce away!
-          for (let i = 0; i < 6; i++) {
-            const angle = (i / 6) * Math.PI * 2 + Math.random() * 0.5;
-            const start = new THREE.Vector3(Math.cos(angle) * 2.5, (Math.random() - 0.5) * 1.1, Math.sin(angle) * 2.5);
-            const mat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
-            const p = new THREE.Mesh(packetGeo, mat);
-            p.position.copy(start);
-            rig.add(p);
-            opsPulses.push({ mesh: p, type: 'threat', start, t: -i * 0.08, speed: 1.55 });
+          for (let i = 0; i < 7; i++) {
+            const angle = (i / 7) * Math.PI * 2 + Math.random() * 0.4;
+            const start = new THREE.Vector3(Math.cos(angle) * 2.5, 0.15 + (Math.random() - 0.5) * 0.8, Math.sin(angle) * 2.5);
+            const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: redGlowTex, blending: THREE.AdditiveBlending, transparent: true }));
+            sp.scale.set(0.26, 0.26, 1);
+            sp.position.copy(start);
+            rig.add(sp);
+            opsPulses.push({ mesh: sp, type: 'threat', start, t: -i * 0.07, speed: 1.65 });
           }
           return;
         }
@@ -1040,29 +1264,30 @@
           const n = nodeMeshes[k];
           if (!n) return;
           for (let i = 0; i < 3; i++) {
-            const p = new THREE.Mesh(packetGeo, new THREE.MeshBasicMaterial({ color: n.color }));
-            rig.add(p);
-            opsPulses.push({ mesh: p, type: 'route', curve: n.curve, t: -i * 0.22, speed: 1.15, reverse: i === 2 });
+            const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: n.glowTex, blending: THREE.AdditiveBlending, transparent: true }));
+            sp.scale.set(0.22, 0.22, 1);
+            rig.add(sp);
+            opsPulses.push({ mesh: sp, type: 'route', curve: n.curve, t: -i * 0.2, speed: 1.2, reverse: i === 2 });
           }
         });
       }
       opsSceneRefs = { spawnBurst };
 
-      // Drag-to-orbit + smooth hover parallax
+      // Smooth drag-to-orbit + studio hover parallax
       let tx = 0, ty = 0, dragX = 0, dragY = 0, dragging = false, lx = 0, ly = 0;
       canvas.addEventListener('pointerdown', e => { dragging = true; lx = e.clientX; ly = e.clientY; });
       window.addEventListener('pointerup', () => { dragging = false; });
       window.addEventListener('pointermove', e => {
         if (!dragging) return;
         dragX += (e.clientX - lx) * 0.008;
-        dragY = Math.max(-0.55, Math.min(0.55, dragY + (e.clientY - ly) * 0.006));
+        dragY = Math.max(-0.45, Math.min(0.45, dragY + (e.clientY - ly) * 0.006));
         lx = e.clientX; ly = e.clientY;
       });
       stage.addEventListener('mousemove', e => {
         if (dragging) return;
         const r = stage.getBoundingClientRect();
-        tx = ((e.clientX - r.left) / r.width - 0.5) * 0.45;
-        ty = ((e.clientY - r.top) / r.height - 0.5) * 0.22;
+        tx = ((e.clientX - r.left) / r.width - 0.5) * 0.42;
+        ty = ((e.clientY - r.top) / r.height - 0.5) * 0.18;
       });
       stage.addEventListener('mouseleave', () => { tx = 0; ty = 0; });
 
@@ -1073,9 +1298,8 @@
       });
 
       const clock = new THREE.Clock();
-      const targetColor = new THREE.Color(0x38bdf8);
-      let elapsed = 0;
-      let ambientTimer = 0;
+      const targetColor = new THREE.Color(0x10b981);
+      let elapsed = 0, ambientTimer = 0;
 
       function animate() {
         requestAnimationFrame(animate);
@@ -1083,39 +1307,40 @@
         elapsed += dt;
         ambientTimer += dt;
 
-        // Subtle ambient heartbeat data packet every 2.8s in standby
-        if (opsMode === 'idle' && ambientTimer > 2.8) {
+        // Subtle ambient fiber-optic pulse in standby
+        if (opsMode === 'idle' && ambientTimer > 2.2) {
           ambientTimer = 0;
           const keys = ['hr', 'it', 'ticket', 'dir'];
-          const k = keys[Math.floor(Math.random() * keys.length)];
-          const n = nodeMeshes[k];
-          const p = new THREE.Mesh(packetGeo, new THREE.MeshBasicMaterial({ color: n.color, transparent: true, opacity: 0.75 }));
-          rig.add(p);
-          opsPulses.push({ mesh: p, type: 'route', curve: n.curve, t: 0, speed: 0.7, reverse: false });
+          const n = nodeMeshes[keys[Math.floor(Math.random() * keys.length)]];
+          const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: n.glowTex, blending: THREE.AdditiveBlending, transparent: true, opacity: 0.85 }));
+          sp.scale.set(0.18, 0.18, 1);
+          rig.add(sp);
+          opsPulses.push({ mesh: sp, type: 'route', curve: n.curve, t: 0, speed: 0.75, reverse: false });
         }
 
-        const modeHex = opsMode === 'blocked' ? 0xef4444 : opsMode === 'it' || opsMode === 'ticket' ? 0x10b981 : opsMode === 'hr' ? 0x3b82f6 : 0x38bdf8;
+        const modeHex = opsMode === 'blocked' ? 0xef4444 : opsMode === 'hr' ? 0x3b82f6 : opsMode === 'voice' ? 0x38bdf8 : 0x10b981;
         targetColor.setHex(modeHex);
-        shieldShellMat.color.lerp(targetColor, 0.08);
-        guardRingMat.color.lerp(targetColor, 0.08);
-        accentLight.color.lerp(targetColor, 0.08);
+        ledRingMat.color.lerp(targetColor, 0.08);
+        coreLight.color.lerp(targetColor, 0.08);
+        shieldDomeMat.uniforms.uColor.value.lerp(targetColor, 0.09);
+        const targetShieldAlpha = opsMode === 'blocked' ? 0.92 : opsMode === 'idle' ? 0.16 : 0.42;
+        shieldDomeMat.uniforms.uAlpha.value += (targetShieldAlpha - shieldDomeMat.uniforms.uAlpha.value) * 0.09;
 
-        vaultCore.rotation.y += dt * (opsMode === 'blocked' ? 1.4 : 0.45);
-        vaultCore.rotation.x = Math.sin(elapsed * 0.8) * 0.14;
-        shieldShell.rotation.y -= dt * 0.25;
-        shieldShell.rotation.z += dt * 0.12;
-        const pulseScale = opsMode === 'blocked' ? 1.0 + Math.sin(elapsed * 18) * 0.05 : 1.0 + Math.sin(elapsed * 2.2) * 0.025;
-        shieldShell.scale.setScalar(pulseScale);
+        innerCore.rotation.y += dt * (opsMode === 'blocked' ? 1.5 : 0.42);
+        innerCore.rotation.x = Math.sin(elapsed * 0.75) * 0.18;
+        gimbal1.rotation.z += dt * 0.42;
+        gimbal2.rotation.z -= dt * 0.28;
+        vaultGroup.position.y = 0.08 + Math.sin(elapsed * 1.4) * 0.035;
 
         Object.entries(nodeMeshes).forEach(([k, n], idx) => {
-          n.mesh.rotation.y += dt * 0.55;
-          n.grp.position.y = nodeSpecs[idx].pos.y + Math.sin(elapsed * 1.4 + idx) * 0.05;
+          n.mesh.rotation.y += dt * 0.48;
+          n.grp.position.y = nodeSpecs[idx].pos.y + Math.sin(elapsed * 1.3 + idx * 1.4) * 0.045;
           const active = (opsMode === k) || (opsMode === 'it' && k === 'dir');
-          n.mat.emissiveIntensity += ((active ? 0.85 : 0.2) - n.mat.emissiveIntensity) * 0.08;
-          n.lineMat.opacity += ((active ? 0.85 : 0.28) - n.lineMat.opacity) * 0.08;
+          n.mat.emissiveIntensity += ((active ? 0.95 : 0.22) - n.mat.emissiveIntensity) * 0.08;
+          n.tubeMat.emissiveIntensity += ((active ? 1.4 : 0.32) - n.tubeMat.emissiveIntensity) * 0.08;
+          n.tubeMat.opacity += ((active ? 0.85 : 0.42) - n.tubeMat.opacity) * 0.08;
         });
 
-        // Update packets
         for (let i = opsPulses.length - 1; i >= 0; i--) {
           const item = opsPulses[i];
           item.t += dt * item.speed;
@@ -1130,17 +1355,17 @@
             }
           } else if (item.type === 'threat') {
             if (item.t < 0.5) {
-              // Fly inward toward the shield perimeter
               const u = item.t / 0.5;
-              const hit = item.start.clone().normalize().multiplyScalar(0.95);
+              const hit = item.start.clone().normalize().multiplyScalar(1.06);
+              hit.y = 0.08;
               item.mesh.position.lerpVectors(item.start, hit, u);
             } else if (item.t < 1.0) {
-              // Deflect outward & fade off the shield!
               const u = (item.t - 0.5) / 0.5;
-              const hit = item.start.clone().normalize().multiplyScalar(0.95);
-              const bounce = item.start.clone().add(new THREE.Vector3(0, 1.2, 0));
+              const hit = item.start.clone().normalize().multiplyScalar(1.06);
+              hit.y = 0.08;
+              const bounce = item.start.clone().add(new THREE.Vector3(0, 1.3, 0));
               item.mesh.position.lerpVectors(hit, bounce, u);
-              item.mesh.scale.setScalar(Math.max(0.01, 1 - u));
+              item.mesh.material.opacity = Math.max(0, 1 - u);
             } else {
               rig.remove(item.mesh);
               opsPulses.splice(i, 1);
@@ -1148,7 +1373,7 @@
           }
         }
 
-        rig.rotation.y += ((tx + dragX + Math.sin(elapsed * 0.25) * 0.12) - rig.rotation.y) * 0.05;
+        rig.rotation.y += ((tx + dragX + Math.sin(elapsed * 0.22) * 0.1) - rig.rotation.y) * 0.05;
         rig.rotation.x += ((ty + dragY) - rig.rotation.x) * 0.05;
         renderer.render(scene, camera);
       }
