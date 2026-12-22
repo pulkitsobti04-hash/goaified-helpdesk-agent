@@ -22,6 +22,16 @@ SYSTEM_PROMPT = (
 )
 
 
+_LANGUAGE_INSTRUCTIONS = {
+    "en": "Respond in clear, executive English.",
+    "hi": "Respond naturally in pure Hindi using Devanagari script (हिंदी), keeping technical terms (VPN, MacBook, ticket IDs) and [filename § Section] citations clear and exact.",
+    "hinglish": "Respond naturally in friendly, conversational Hinglish (Hindi written in Roman script mixed naturally with English), keeping all numbers and [filename § Section] citations exact.",
+    "es": "Respond naturally in clear, professional Spanish (Español), keeping all numbers, IDs, and [filename § Section] citations exact.",
+    "fr": "Respond naturally in clear, professional French (Français), keeping all numbers, IDs, and [filename § Section] citations exact.",
+    "de": "Respond naturally in clear, professional German (Deutsch), keeping all numbers, IDs, and [filename § Section] citations exact.",
+}
+
+
 def synthesize_answer(
     query: str,
     context_blocks: list[str],
@@ -30,9 +40,10 @@ def synthesize_answer(
     history: list[dict[str, str]] | None = None,
     active_employee: dict[str, Any] | None = None,
     llm_override: dict[str, str] | None = None,
+    language: str = "en",
 ) -> tuple[str, str]:
     """Return (answer_text, provider_used)."""
-    prompt = _build_user_prompt(query, context_blocks, mcp_results, active_employee)
+    prompt = _build_user_prompt(query, context_blocks, mcp_results, active_employee, language=language)
     provider, api_key, model = _resolve_provider(settings, llm_override)
 
     try:
@@ -141,6 +152,7 @@ def _build_user_prompt(
     context_blocks: list[str],
     mcp_results: list[dict[str, Any]],
     active_employee: dict[str, Any] | None = None,
+    language: str = "en",
 ) -> str:
     parts = []
     if active_employee:
@@ -154,7 +166,11 @@ def _build_user_prompt(
         parts.append("Verified Live Database Tool Results (MCP):\n" + json.dumps(mcp_results, indent=2))
     if context_blocks:
         parts.append("Retrieved Company Handbook Excerpts:\n" + "\n\n---\n\n".join(context_blocks))
-    parts.append("Synthesize a clean, cohesive, direct answer addressing every part of the question, with inline [filename § Section] citations for handbook facts.")
+    lang_note = _LANGUAGE_INSTRUCTIONS.get((language or "en").lower().strip(), _LANGUAGE_INSTRUCTIONS["en"])
+    parts.append(
+        f"Preferred Response Language: {lang_note}\n"
+        "Synthesize a clean, cohesive, direct answer addressing every part of the question, with inline [filename § Section] citations for handbook facts."
+    )
     return "\n\n".join(parts)
 
 

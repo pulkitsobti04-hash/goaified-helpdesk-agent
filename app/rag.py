@@ -38,15 +38,19 @@ class PolicyChunk:
         return f"[{self.source} § {self.section}]"
 
 
-_TOKEN_RE = re.compile(r"[a-z0-9]+")
+_TOKEN_RE = re.compile(r"[a-z0-9\u0900-\u097fáéíóúüñàâçéèêëîïôùûäöß]+")
 _STOPWORDS = {
     "the", "is", "are", "a", "an", "of", "to", "for", "in", "on", "at", "by", "and",
     "or", "be", "can", "do", "does", "what", "how", "when", "where", "who", "i", "my",
     "we", "our", "you", "your", "it", "this", "that", "with", "from", "about", "many",
     "much", "if", "as", "per", "any", "all", "bhai", "meri", "mera", "mere", "hai", "hain",
     "kya", "kab", "kaise", "aur", "mein", "ko", "ka", "ki", "ke",
+    "de", "la", "el", "los", "las", "un", "una", "en", "por", "para", "con", "que", "como", "cuantos", "cuántos",
+    "le", "les", "des", "du", "et", "est", "sont", "pour", "avec", "dans", "sur", "combien", "quel", "quelle",
+    "der", "die", "das", "und", "ist", "sind", "für", "mit", "auf", "wie", "viele", "was", "mein", "meine",
 }
 _HINGLISH_SYNONYMS = {
+    # Hinglish & Hindi
     "chhutti": "leave",
     "chhuttiyan": "leave",
     "chutti": "leave",
@@ -57,6 +61,47 @@ _HINGLISH_SYNONYMS = {
     "kharcha": "reimbursement",
     "paisa": "stipend",
     "net": "wifi",
+    "छुट्टी": "leave",
+    "छुट्टियां": "leave",
+    "छुट्टियाँ": "leave",
+    "अवकाश": "leave",
+    "त्योहार": "holiday",
+    "लैपटॉप": "laptop",
+    "वाईफाई": "wifi",
+    "पॉलिसी": "policy",
+    "नीति": "policy",
+    "प्रतिपूर्ति": "reimbursement",
+    "वीपीएन": "vpn",
+    # Spanish
+    "vacaciones": "leave",
+    "permiso": "leave",
+    "permisos": "leave",
+    "festivos": "holiday",
+    "feriados": "holiday",
+    "reembolso": "reimbursement",
+    "portatil": "laptop",
+    "portátil": "laptop",
+    "teletrabajo": "wfh",
+    "politica": "policy",
+    "política": "policy",
+    # French
+    "conges": "leave",
+    "congés": "leave",
+    "feries": "holiday",
+    "fériés": "holiday",
+    "remboursement": "reimbursement",
+    "ordinateur": "laptop",
+    "teletravail": "wfh",
+    "télétravail": "wfh",
+    "politique": "policy",
+    # German
+    "urlaub": "leave",
+    "urlaubstage": "leave",
+    "feiertage": "holiday",
+    "feiertag": "holiday",
+    "erstattung": "reimbursement",
+    "richtlinie": "policy",
+    "homeoffice": "wfh",
 }
 
 

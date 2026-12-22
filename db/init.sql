@@ -84,6 +84,15 @@ CREATE TABLE IF NOT EXISTS audit_events (
     latency_ms INT NOT NULL DEFAULT 0
 );
 
+CREATE TABLE IF NOT EXISTS user_accounts (
+    employee_id VARCHAR(16) PRIMARY KEY REFERENCES employees(employee_id),
+    work_email VARCHAR(160) UNIQUE NOT NULL,
+    password_hash TEXT NOT NULL,
+    sso_provider VARCHAR(64) NOT NULL DEFAULT 'Okta Enterprise SSO',
+    last_login_at TEXT,
+    created_at TEXT NOT NULL
+);
+
 INSERT INTO employees (
     employee_id, full_name, department, role_title, access_role, office_location, manager_id, manager_name,
     annual_leave_total, annual_leave_used, sick_leave_total, sick_leave_used,

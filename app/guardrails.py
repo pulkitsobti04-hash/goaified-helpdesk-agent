@@ -30,9 +30,9 @@ PII_REQUEST_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("sensitive_pii_request", re.compile(r"\b(pan\s*number|pan\s*card|aadhaar|ssn|social\s+security|salary|ctc|compensation|bank\s+account|personal\s+phone|phone\s+number|mobile\s+number|home\s+address|personal\s+email)\b", re.I)),
 ]
 
-# Domain relevance keywords for HR & IT Helpdesk (English + natural Hinglish)
+# Domain relevance keywords for HR & IT Helpdesk (EN + Hinglish + Hindi + Spanish + French + German)
 HR_IT_KEYWORDS = re.compile(
-    r"\b("
+    r"(?:\b("
     r"hr|human\s+resources?|leave|leaves|chhutti\w*|chutti\w*|pto|vacation|sick|casual|maternity|paternity|bereavement|"
     r"holiday|holidays|tyohar|diwali|holi|republic\s+day|christmas|calendar|carry\s*forward|balance|bachi|bache|kitni|kitne|"
     r"attendance|onboarding|offboarding|first\s+week|day\s*1|buddy|orientation|lunch|cab|commute|badge|rfid|"
@@ -45,18 +45,26 @@ HR_IT_KEYWORDS = re.compile(
     r"laptop|macbook|thinkpad|monitor|hardware|asset|assets|device|serial|battery|overheat\w*|flicker|usb-c|hub|software|install|extension|"
     r"docker|figma|aws|copilot|github|jetbrains|slack|notion|jira|license|sla|"
     r"filevault|bitlocker|encrypt\w*|security|phishing|breach|incident|lost\s+laptop|stolen|policy|policies|"
-    r"company|workplace|handbook|pet|mars|parking|canteen|gym|bonus|benefits?|learning|conference"
-    r")\b",
+    r"company|workplace|handbook|pet|mars|parking|canteen|gym|bonus|benefits?|learning|conference|"
+    # Spanish HR/IT
+    r"vacaciones|permiso|permisos|festivos|feriados|reembolso|portatil|portátil|oficina|contraseña|equipo|soporte|politica|política|teletrabajo|dias\s+libres|días\s+libres|"
+    # French HR/IT
+    r"conges|congés|jours\s+feries|jours\s+fériés|politique|ordinateur|remboursement|bureau|mot\s+de\s+passe|materiel|matériel|equipement|équipement|teletravail|télétravail|billet|"
+    # German HR/IT
+    r"urlaub|urlaubstage|feiertage|feiertag|richtlinie|buero|büro|passwort|geraet|gerät|erstattung|krankmeldung|homeoffice|unterstuetzung|unterstützung|arbeitsplatz"
+    r")\b|"
+    # Hindi (Devanagari) HR/IT terms (no \b needed for Devanagari script)
+    r"छुट्टी|छुट्टियां|छुट्टियाँ|अवकाश|त्योहार|अवकाश|लैपटॉप|वाईफाई|वाई-फाई|टिकट|पॉलिसी|नीति|ऑफिस|कार्यालय|वेतन|प्रतिपूर्ति|उपकरण|प्रबंधक|बैलेंस|शेष|वीपीएन|सहायता)",
     re.I,
 )
 
 FOLLOWUP_KEYWORDS = re.compile(
-    r"\b(for\s+that|about\s+that|that\s+one|same\s+thing|do\s+it|go\s+ahead|yes\s+please|iska|iske|uske|kar\s+do|bana\s+do|apply\s+it|book\s+it)\b",
+    r"\b(for\s+that|about\s+that|that\s+one|same\s+thing|do\s+it|go\s+ahead|yes\s+please|iska|iske|uske|kar\s+do|bana\s+do|apply\s+it|book\s+it|para\s+eso|pour\s+cela|dafuer|dafür)\b",
     re.I,
 )
 
 GREETING_PATTERN = re.compile(
-    r"^\s*(hi|hello|hey|namaste|good\s+(morning|afternoon|evening)|thanks|thank\s+you|shukriya|help|what\s+can\s+you\s+do)\W*$",
+    r"^\s*(hi|hello|hey|namaste|नमस्ते|hola|bonjour|salut|hallo|guten\s+tag|good\s+(morning|afternoon|evening)|thanks|thank\s+you|gracias|merci|danke|shukriya|help|what\s+can\s+you\s+do)\W*$",
     re.I,
 )
 

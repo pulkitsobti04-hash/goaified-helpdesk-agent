@@ -322,3 +322,69 @@ def test_18_public_holiday_consistency_no_contradiction() -> None:
     assert len(fixed) == 12
     assert len(optional) == 2
 
+
+def test_19_auth_login_register_sso_and_me() -> None:
+    client = TestClient(app)
+
+    # 1) Password login with seeded account
+    login_ok = client.post("/api/auth/login", json={"identifier": "priya.nair@atlasdesk.io", "password": "Atlas@2026"})
+    assert login_ok.status_code == 200
+    body = login_ok.json()
+    assert body["ok"] is True
+    assert body["user"]["employee_id"] == "E102"
+    assert body["token"].startswith("atk.")
+    # Ensure no PII leaked in auth payload
+    assert "pan_number" not in body["user"]
+    assert "annual_salary_inr" not in body["user"]
+
+    # Verify /api/auth/me validates Bearer token
+    me = client.get("/api/auth/me", headers={"Authorization": f"Bearer {body['token']}"})
+    assert me.status_code == 200
+    assert me.json()["user"]["employee_id"] == "E102"
+
+    # Wrong password -> 401
+    login_bad = client.post("/api/auth/login", json={"identifier": "priya.nair@atlasdesk.io", "password": "WrongPassword"})
+    assert login_bad.status_code == 401
+
+    # 2) 1-click Enterprise SSO
+    sso = client.post("/api/auth/sso", json={"employee_id": "E106", "provider": "Google Workspace SSO"})
+    assert sso.status_code == 200
+    assert sso.json()["user"]["access_role"] == "Manager"
+
+    # 3) Register new employee account + immediate login
+    reg = client.post(
+        "/api/auth/register",
+        json={
+            "full_name": "Riya Sen",
+            "work_email": "riya.sen.test@atlasdesk.io",
+            "password": "StrongPass123",
+            "department": "Engineering",
+            "role_title": "AI Engineer",
+            "access_role": "Employee",
+            "office_location": "Delhi",
+        },
+    )
+    assert reg.status_code == 200
+    reg_body = reg.json()
+    assert reg_body["ok"] is True
+    assert reg_body["user"]["full_name"] == "Riya Sen"
+
+    # Sign in with the newly registered account
+    login_new = client.post("/api/auth/login", json={"identifier": "riya.sen.test@atlasdesk.io", "password": "StrongPass123"})
+    assert login_new.status_code == 200
+    assert login_new.json()["user"]["full_name"] == "Riya Sen"
+
+
+def test_20_multilingual_queries_hindi_spanish_french_german(agent: HelpdeskAgent) -> None:
+    for lang, query in [
+        ("hi", "मेरी कितनी छुट्टियाँ बाकी हैं?"),
+        ("es", "¿Cuántos días de vacaciones me quedan?"),
+        ("fr", "Combien de jours de congés me reste-t-il ?"),
+        ("de", "Wie viele Urlaubstage habe ich noch übrig?"),
+    ]:
+        res = asyncio.run(agent.ask(query, active_employee_id="E102", language=lang))
+        assert res["blocked"] is False, f"Unexpected block for {lang}: {res}"
+        assert any(c["tool"] == "get_employee_leave_balance" for c in res["mcp_calls"]), f"Missing MCP tool for {lang}"
+        assert "12" in res["answer"]
+
+

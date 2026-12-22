@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.responses import HTMLResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
@@ -18,6 +18,7 @@ from app.rag import parse_uploaded_file
 from mcp_server.server import (
     add_ticket_comment,
     apply_leave,
+    authenticate_user,
     create_ticket,
     decide_leave_request,
     delete_custom_kb_doc,
@@ -27,10 +28,14 @@ from mcp_server.server import (
     get_employee_brief,
     get_leave_requests,
     get_ticket_comments,
+    get_work_email_map,
     record_audit_event,
+    register_employee_account,
     request_software_access,
     save_custom_kb_doc,
+    sso_authenticate,
     update_ticket_status,
+    verify_session_token,
 )
 
 app = FastAPI(title="Atlas Desk — Enterprise HR & IT Operations AI", version="3.0.0")
@@ -77,9 +82,30 @@ class AskRequest(BaseModel):
     query: str = Field(..., min_length=1, max_length=2000)
     employee_id: str | None = None
     history: list[dict[str, str]] | None = None
+    language: str = "en"
     llm_provider: str | None = None
     api_key: str | None = None
     model: str | None = None
+
+
+class LoginRequest(BaseModel):
+    identifier: str = Field(..., min_length=2, max_length=160)
+    password: str = Field(..., min_length=1, max_length=128)
+
+
+class RegisterRequest(BaseModel):
+    full_name: str = Field(..., min_length=2, max_length=120)
+    work_email: str = Field(..., min_length=5, max_length=160)
+    password: str = Field(..., min_length=6, max_length=128)
+    department: str = "Engineering"
+    role_title: str = "Software Engineer"
+    access_role: str = "Employee"
+    office_location: str = "Bangalore"
+
+
+class SSOLoginRequest(BaseModel):
+    employee_id: str = "E102"
+    provider: str = "Okta Enterprise SSO"
 
 
 class CreateTicketRequest(BaseModel):
@@ -161,7 +187,7 @@ async def health() -> dict[str, Any]:
 
 
 def _fetch_employees() -> list[dict[str, Any]]:
-    return get_db().fetch_all(
+    rows = get_db().fetch_all(
         """
         SELECT employee_id, full_name, department, role_title, access_role, office_location, manager_id, manager_name,
                annual_leave_total, annual_leave_used,
@@ -184,6 +210,10 @@ def _fetch_employees() -> list[dict[str, Any]]:
         """,
         (),
     )
+    emails = get_work_email_map()
+    for r in rows:
+        r["work_email"] = emails.get(r["employee_id"], f"{r['employee_id'].lower()}@atlasdesk.io")
+    return rows
 
 
 def _fetch_tickets() -> list[dict[str, Any]]:
@@ -245,6 +275,7 @@ async def _handle_ask(req: AskRequest, channel: str) -> dict[str, Any]:
         active_employee_id=req.employee_id,
         history=req.history,
         llm_override=override,
+        language=req.language or "en",
     )
     latency_ms = round((time.perf_counter() - t0) * 1000)
     res["latency_ms"] = latency_ms
@@ -281,6 +312,7 @@ async def chat_stream(req: AskRequest) -> StreamingResponse:
         active_employee_id=req.employee_id,
         history=req.history,
         llm_override=override,
+        language=req.language or "en",
     )
 
     def _sse(event: str, data: dict[str, Any]) -> str:
@@ -485,6 +517,47 @@ async def api_delete_policy_doc(filename: str) -> dict[str, Any]:
 async def api_audit() -> dict[str, Any]:
     events = get_audit_events(50)
     return {"events": events, "threats_blocked": sum(1 for e in events if e.get("blocked"))}
+
+
+@app.post("/api/auth/login")
+async def api_auth_login(req: LoginRequest) -> dict[str, Any]:
+    res = authenticate_user(req.identifier, req.password)
+    if not res.get("ok"):
+        raise HTTPException(status_code=401, detail=res.get("error", "Invalid credentials"))
+    return res
+
+
+@app.post("/api/auth/register")
+async def api_auth_register(req: RegisterRequest) -> dict[str, Any]:
+    res = register_employee_account(
+        full_name=req.full_name,
+        work_email=req.work_email,
+        password=req.password,
+        department=req.department,
+        role_title=req.role_title,
+        access_role=req.access_role,
+        office_location=req.office_location,
+    )
+    if not res.get("ok"):
+        raise HTTPException(status_code=400, detail=res.get("error", "Registration failed"))
+    return res
+
+
+@app.post("/api/auth/sso")
+async def api_auth_sso(req: SSOLoginRequest) -> dict[str, Any]:
+    res = sso_authenticate(req.employee_id, req.provider)
+    if not res.get("ok"):
+        raise HTTPException(status_code=404, detail=res.get("error", "SSO failed"))
+    return res
+
+
+@app.get("/api/auth/me")
+async def api_auth_me(authorization: str | None = Header(default=None)) -> dict[str, Any]:
+    token = (authorization or "").replace("Bearer ", "").strip()
+    user = verify_session_token(token)
+    if not user:
+        raise HTTPException(status_code=401, detail="Invalid or expired session token.")
+    return {"authenticated": True, "user": user}
 
 
 @app.post("/api/guardrails/test")

@@ -19,6 +19,7 @@ class AgentState(TypedDict, total=False):
     query: str
     effective_query: str
     channel: str  # "text" | "voice"
+    language: str  # "en" | "hi" | "hinglish" | "es" | "fr" | "de"
     active_employee_id: str | None
     history: list[dict[str, str]]
     llm_override: dict[str, str] | None
@@ -62,10 +63,10 @@ _SOFTWARE_REQ_RE = re.compile(
     r"\b(request|provision|need|install|get|enable|chahiye)\b.{0,30}\b(docker|figma|aws|copilot|github\s+copilot|jetbrains|slack|notion|jira|license|access)\b",
     re.I,
 )
-_ASSET_RE = re.compile(r"\b(laptop|macbook|thinkpad|monitor|hardware|asset|assets|device|serial)\b", re.I)
-_TICKET_LIST_RE = re.compile(r"\b(my tickets|open tickets|status of.*ticket|list.*tickets|tickets for|show.*tickets|mere tickets)\b", re.I)
-_LEAVE_BALANCE_RE = re.compile(r"\b(leave|leaves|chhutti\w*|chutti\w*|pto|sick|casual|annual|vacation|days\s+left|balance|remaining|bachi|bache|kitni|kitne|manager|department)\b", re.I)
-_SELF_REF_RE = re.compile(r"\b(my|i\s+have|me|mine|i\s+need|i\s+want|meri|mera|mere|mujh\w*|apni|apna)\b", re.I)
+_ASSET_RE = re.compile(r"(?:\b(laptop|macbook|thinkpad|monitor|hardware|asset|assets|device|serial|portatil|portátil|ordinateur|materiel|matériel|geraet|gerät)\b|लैपटॉप|उपकरण)", re.I)
+_TICKET_LIST_RE = re.compile(r"\b(my tickets|open tickets|status of.*ticket|list.*tickets|tickets for|show.*tickets|mere tickets|mis tickets|mes tickets|meine tickets)\b", re.I)
+_LEAVE_BALANCE_RE = re.compile(r"(?:\b(leave|leaves|chhutti\w*|chutti\w*|pto|sick|casual|annual|vacation|vacaciones|conges|congés|urlaub|urlaubstage|days\s+left|balance|remaining|bachi|bache|kitni|kitne|manager|department)\b|छुट्टी|छुट्टियां|छुट्टियाँ|अवकाश|शेष|बैलेंस)", re.I)
+_SELF_REF_RE = re.compile(r"(?:\b(my|i\s+have|me|mine|i\s+need|i\s+want|meri|mera|mere|mujh\w*|apni|apna|mi|mis|yo|mon|ma|mes|je|mein|meine|ich|mir|mich)\b|मेरा|मेरी|मेरे|मुझे)", re.I)
 
 
 def _to_spoken_text(markdown_text: str) -> str:
@@ -382,6 +383,7 @@ class HelpdeskAgent:
             history=state.get("history"),
             active_employee=active_emp,
             llm_override=state.get("llm_override"),
+            language=state.get("language") or "en",
         )
         return {"draft_answer": answer, "llm_provider": provider}
 
@@ -407,11 +409,13 @@ class HelpdeskAgent:
         active_employee_id: str | None = None,
         history: list[dict[str, str]] | None = None,
         llm_override: dict[str, str] | None = None,
+        language: str = "en",
     ) -> dict[str, Any]:
         final: AgentState = await self.graph.ainvoke(
             {
                 "query": query,
                 "channel": channel,
+                "language": language or "en",
                 "active_employee_id": active_employee_id,
                 "history": history or [],
                 "llm_override": llm_override,
@@ -452,11 +456,13 @@ class HelpdeskAgent:
         active_employee_id: str | None = None,
         history: list[dict[str, str]] | None = None,
         llm_override: dict[str, str] | None = None,
+        language: str = "en",
     ) -> AgentState:
         """Execute Guardrails + RBAC + Router + RAG + MCP before streaming synthesis tokens."""
         state: AgentState = {
             "query": query,
             "channel": channel,
+            "language": language or "en",
             "active_employee_id": active_employee_id,
             "history": history or [],
             "llm_override": llm_override,
@@ -491,7 +497,13 @@ class HelpdeskAgent:
         provider, api_key, model = _resolve_provider(self.settings, state.get("llm_override"))
 
         if provider == "gemini" and api_key:
-            prompt = _build_user_prompt(state.get("effective_query") or state["query"], context_blocks, mcp_calls, active_emp)
+            prompt = _build_user_prompt(
+                state.get("effective_query") or state["query"],
+                context_blocks,
+                mcp_calls,
+                active_emp,
+                language=state.get("language") or "en",
+            )
             return stream_gemini_tokens(api_key, model, prompt, state.get("history")), f"gemini:{model}"
 
         # Non-Gemini providers or offline fallback: synthesize then yield smooth token chunks
@@ -503,6 +515,7 @@ class HelpdeskAgent:
             history=state.get("history"),
             active_employee=active_emp,
             llm_override=state.get("llm_override"),
+            language=state.get("language") or "en",
         )
 
         def _chunked() -> Iterator[str]:

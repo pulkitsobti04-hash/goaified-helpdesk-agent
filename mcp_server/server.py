@@ -6,8 +6,12 @@ bootstrapping, plus an identical SQLite fallback for zero-setup local dev & auto
 
 from __future__ import annotations
 
+import base64
+import hashlib
+import hmac
 import json
 import os
+import re
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
@@ -181,7 +185,80 @@ CREATE TABLE IF NOT EXISTS audit_events (
     rules TEXT NOT NULL,
     latency_ms INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS user_accounts (
+    employee_id TEXT PRIMARY KEY,
+    work_email TEXT UNIQUE NOT NULL,
+    password_hash TEXT NOT NULL,
+    sso_provider TEXT NOT NULL DEFAULT 'Atlas SSO',
+    last_login_at TEXT,
+    created_at TEXT NOT NULL
+);
 """
+
+
+_AUTH_SECRET = os.getenv("ATLAS_AUTH_SECRET", "atlas-desk-v4-enterprise-hmac-key-2026").encode("utf-8")
+
+
+def _hash_password(password: str, salt: str) -> str:
+    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), 60000)
+    return f"{salt}${dk.hex()}"
+
+
+def _verify_password(password: str, stored_hash: str) -> bool:
+    if "$" not in stored_hash:
+        return False
+    salt, _ = stored_hash.split("$", 1)
+    return hmac.compare_digest(_hash_password(password, salt), stored_hash)
+
+
+def _work_email_for_name(full_name: str, eid: str) -> str:
+    slug = re.sub(r"[^a-z0-9]+", ".", full_name.lower()).strip(".")
+    return f"{slug or eid.lower()}@atlasdesk.io"
+
+
+def _seed_user_accounts() -> list[tuple[str, str, str, str, str, str]]:
+    now_iso = "2026-12-22T09:00:00Z"
+    rows = []
+    for emp in SEED_EMPLOYEES:
+        eid, name = emp[0], emp[1]
+        email = _work_email_for_name(name, eid)
+        pw_hash = _hash_password("Atlas@2026", f"salt-{eid.lower()}")
+        rows.append((eid, email, pw_hash, "Okta Enterprise SSO", now_iso, now_iso))
+    return rows
+
+
+def _sign_session_token(employee_id: str, role: str, work_email: str) -> str:
+    payload = json.dumps({
+        "sub": employee_id,
+        "role": role,
+        "email": work_email,
+        "iat": int(datetime.now(timezone.utc).timestamp()),
+    }, separators=(",", ":")).encode("utf-8")
+    b64 = base64.urlsafe_b64encode(payload).decode("ascii").rstrip("=")
+    sig = hmac.new(_AUTH_SECRET, b64.encode("ascii"), hashlib.sha256).hexdigest()[:32]
+    return f"atk.{b64}.{sig}"
+
+
+def verify_session_token(token: str) -> dict[str, Any] | None:
+    if not token or not token.startswith("atk."):
+        return None
+    parts = token.split(".")
+    if len(parts) != 3:
+        return None
+    _, b64, sig = parts
+    expected = hmac.new(_AUTH_SECRET, b64.encode("ascii"), hashlib.sha256).hexdigest()[:32]
+    if not hmac.compare_digest(sig, expected):
+        return None
+    try:
+        padded = b64 + "=" * (-len(b64) % 4)
+        claims = json.loads(base64.urlsafe_b64decode(padded).decode("utf-8"))
+        eid = claims.get("sub", "")
+        brief = get_employee_brief(eid)
+        if not brief:
+            return None
+        return {**brief, "work_email": claims.get("email") or _work_email_for_name(brief["full_name"], eid)}
+    except Exception:
+        return None
 
 
 class HelpdeskDatabase:
@@ -252,6 +329,11 @@ class HelpdeskDatabase:
                         "INSERT INTO audit_events VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (event_id) DO NOTHING",
                         row,
                     )
+                for row in _seed_user_accounts():
+                    cur.execute(
+                        "INSERT INTO user_accounts VALUES (%s,%s,%s,%s,%s,%s) ON CONFLICT (employee_id) DO NOTHING",
+                        row,
+                    )
             conn.commit()
 
     def _init_sqlite(self) -> None:
@@ -287,6 +369,7 @@ class HelpdeskDatabase:
         cur.executemany("INSERT OR IGNORE INTO ticket_comments VALUES (?,?,?,?,?)", SEED_TICKET_COMMENTS)
         cur.executemany("INSERT OR IGNORE INTO leave_requests VALUES (?,?,?,?,?,?,?,?,?)", SEED_LEAVE_REQUESTS)
         cur.executemany("INSERT OR IGNORE INTO audit_events VALUES (?,?,?,?,?,?,?,?,?,?)", SEED_AUDIT_EVENTS)
+        cur.executemany("INSERT OR IGNORE INTO user_accounts VALUES (?,?,?,?,?,?)", _seed_user_accounts())
         conn.commit()
         conn.close()
 
@@ -806,6 +889,138 @@ def get_all_assets() -> list[dict[str, Any]]:
         "SELECT a.asset_id, a.employee_id, e.full_name AS employee_name, a.device_type, a.model_name, a.serial_number, a.assigned_date, a.status FROM it_assets a JOIN employees e ON a.employee_id = e.employee_id ORDER BY a.asset_id",
         (),
     )
+
+
+def get_work_email_map() -> dict[str, str]:
+    try:
+        rows = get_db().fetch_all(
+            "SELECT employee_id, work_email FROM user_accounts",
+            "SELECT employee_id, work_email FROM user_accounts",
+            (),
+        )
+        return {r["employee_id"]: r["work_email"] for r in rows}
+    except Exception:
+        return {}
+
+
+def authenticate_user(identifier: str, password: str) -> dict[str, Any]:
+    ident = (identifier or "").strip()
+    if not ident or not password:
+        return {"ok": False, "error": "Please enter your work email (or Employee ID) and password."}
+    rows = get_db().fetch_all(
+        "SELECT employee_id, work_email, password_hash, sso_provider FROM user_accounts WHERE LOWER(work_email) = LOWER(%s) OR UPPER(employee_id) = UPPER(%s)",
+        "SELECT employee_id, work_email, password_hash, sso_provider FROM user_accounts WHERE LOWER(work_email) = LOWER(?) OR UPPER(employee_id) = UPPER(?)",
+        (ident, ident),
+    )
+    if not rows:
+        return {"ok": False, "error": "Account not found. Try priya.nair@atlasdesk.io (or E102) with password Atlas@2026, or register a new account."}
+    acc = rows[0]
+    if not _verify_password(password, acc["password_hash"]):
+        return {"ok": False, "error": "Incorrect password. Demo accounts use Atlas@2026."}
+    eid = acc["employee_id"]
+    now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    get_db().execute(
+        "UPDATE user_accounts SET last_login_at = %s WHERE employee_id = %s",
+        "UPDATE user_accounts SET last_login_at = ? WHERE employee_id = ?",
+        (now_iso, eid),
+    )
+    brief = get_employee_brief(eid)
+    if not brief:
+        return {"ok": False, "error": "Employee profile missing."}
+    token = _sign_session_token(eid, brief["access_role"], acc["work_email"])
+    return {
+        "ok": True,
+        "token": token,
+        "auth_method": "Password",
+        "user": {**brief, "work_email": acc["work_email"], "last_login_at": now_iso},
+    }
+
+
+def sso_authenticate(employee_id: str, provider: str = "Okta SSO") -> dict[str, Any]:
+    eid = (employee_id or "E102").strip().upper()
+    brief = get_employee_brief(eid)
+    if not brief:
+        return {"ok": False, "error": f"Employee {eid} not found."}
+    rows = get_db().fetch_all(
+        "SELECT work_email FROM user_accounts WHERE employee_id = %s",
+        "SELECT work_email FROM user_accounts WHERE employee_id = ?",
+        (eid,),
+    )
+    work_email = rows[0]["work_email"] if rows else _work_email_for_name(brief["full_name"], eid)
+    now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    get_db().execute(
+        "UPDATE user_accounts SET sso_provider = %s, last_login_at = %s WHERE employee_id = %s",
+        "UPDATE user_accounts SET sso_provider = ?, last_login_at = ? WHERE employee_id = ?",
+        (provider, now_iso, eid),
+    )
+    token = _sign_session_token(eid, brief["access_role"], work_email)
+    return {
+        "ok": True,
+        "token": token,
+        "auth_method": provider,
+        "user": {**brief, "work_email": work_email, "last_login_at": now_iso},
+    }
+
+
+def register_employee_account(
+    full_name: str,
+    work_email: str,
+    password: str,
+    department: str = "Engineering",
+    role_title: str = "Software Engineer",
+    access_role: str = "Employee",
+    office_location: str = "Bangalore",
+) -> dict[str, Any]:
+    name = (full_name or "").strip()
+    email = (work_email or "").strip().lower()
+    if len(name) < 2:
+        return {"ok": False, "error": "Full name must be at least 2 characters."}
+    if "@" not in email or "." not in email:
+        return {"ok": False, "error": "Please enter a valid work email address."}
+    if len(password or "") < 6:
+        return {"ok": False, "error": "Password must be at least 6 characters."}
+    allowed_roles = {"Employee", "Manager", "HR Admin", "IT Admin"}
+    safe_role = access_role if access_role in allowed_roles else "Employee"
+
+    existing = get_db().fetch_all(
+        "SELECT employee_id FROM user_accounts WHERE LOWER(work_email) = LOWER(%s)",
+        "SELECT employee_id FROM user_accounts WHERE LOWER(work_email) = LOWER(?)",
+        (email,),
+    )
+    if existing:
+        return {"ok": False, "error": "An account with this work email already exists. Please sign in instead."}
+
+    cnt_rows = get_db().fetch_all("SELECT COUNT(*) AS cnt FROM employees", "SELECT COUNT(*) AS cnt FROM employees", ())
+    next_num = 101 + int(cnt_rows[0]["cnt"])
+    while get_employee_brief(f"E{next_num}"):
+        next_num += 1
+    eid = f"E{next_num}"
+
+    mgr_id = "E106" if office_location.lower().startswith("bang") else "E107"
+    mgr_name = "Rohan Mehta" if mgr_id == "E106" else "Neha Kapoor"
+    if safe_role in {"Manager", "HR Admin"}:
+        mgr_id, mgr_name = "E108", "Alok Sharma"
+
+    get_db().execute(
+        "INSERT INTO employees VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+        "INSERT INTO employees VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        (eid, name, department.strip() or "Engineering", role_title.strip() or "Software Engineer", safe_role, office_location.strip() or "Bangalore", mgr_id, mgr_name, 20, 0, 10, 0, 6, 0, None, None, None, None),
+    )
+    now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    pw_hash = _hash_password(password, f"salt-{eid.lower()}")
+    get_db().execute(
+        "INSERT INTO user_accounts (employee_id, work_email, password_hash, sso_provider, last_login_at, created_at) VALUES (%s,%s,%s,%s,%s,%s)",
+        "INSERT INTO user_accounts (employee_id, work_email, password_hash, sso_provider, last_login_at, created_at) VALUES (?,?,?,?,?,?)",
+        (eid, email, pw_hash, "Self-Registered", now_iso, now_iso),
+    )
+    brief = get_employee_brief(eid)
+    token = _sign_session_token(eid, safe_role, email)
+    return {
+        "ok": True,
+        "token": token,
+        "auth_method": "Registered",
+        "user": {**(brief or {}), "employee_id": eid, "full_name": name, "access_role": safe_role, "work_email": email, "last_login_at": now_iso},
+    }
 
 
 if __name__ == "__main__":
