@@ -348,14 +348,14 @@
 
       <!-- Right: Studio 3D Viewport + Structured Telemetry Inspector -->
       <aside class="right-col">
-        <div class="studio-viewport" title="Drag to orbit · Studio 3D telemetry model">
+        <div class="studio-viewport" title="Drag to orbit · Studio 3D liquid-glass voice core">
           <canvas id="orb-canvas"></canvas>
           <div class="viewport-top">
             <div class="state-pill"><span class="state-dot" id="stateDot"></span><span id="orbState">Ready</span></div>
-            <span class="subtle-badge">3D Telemetry</span>
+            <span class="subtle-badge">Voice &amp; Agent State</span>
           </div>
           <div class="viewport-bottom">
-            <span class="vp-caption">Interactive Three.js studio sculpture</span>
+            <span class="vp-caption">Live acoustic state visualizer</span>
             <div class="eq" id="voiceWave"><span></span><span></span><span></span><span></span><span></span></div>
           </div>
         </div>
@@ -391,14 +391,14 @@
   </div>
 
   <script>
-    // ===================== STUDIO THREE.JS 3D SCULPTURE (Refined Brushed Metal / Glass) =====================
+    // ===================== STUDIO THREE.JS LIQUID-GLASS SPHERE (With Procedural Softbox EnvMap) =====================
     let orbMode = 'idle';
     const MODES = {
-      idle:      { rim: 0x93c5fd, speed: 0.0045, scaleAmp: 0.015, label: 'Ready',           dot: '#a1a1aa' },
-      listening: { rim: 0x10b981, speed: 0.014,  scaleAmp: 0.045, label: 'Listening (STT)', dot: '#10b981' },
-      thinking:  { rim: 0x3b82f6, speed: 0.022,  scaleAmp: 0.035, label: 'Running Graph',   dot: '#3b82f6' },
-      speaking:  { rim: 0x60a5fa, speed: 0.011,  scaleAmp: 0.04,  label: 'Speaking (TTS)',  dot: '#60a5fa' },
-      blocked:   { rim: 0xef4444, speed: 0.016,  scaleAmp: 0.03,  label: 'Guardrail Block', dot: '#ef4444' },
+      idle:      { rim: 0x60a5fa, glow: 0xe4e4e7, speed: 0.9,  amp: 0.055, label: 'Ready',           dot: '#a1a1aa' },
+      listening: { rim: 0x34d399, glow: 0x6ee7b7, speed: 2.3,  amp: 0.135, label: 'Listening (STT)', dot: '#10b981' },
+      thinking:  { rim: 0x3b82f6, glow: 0x93c5fd, speed: 2.8,  amp: 0.105, label: 'Running Graph',   dot: '#3b82f6' },
+      speaking:  { rim: 0x38bdf8, glow: 0xe0f2fe, speed: 2.0,  amp: 0.125, label: 'Speaking (TTS)',  dot: '#60a5fa' },
+      blocked:   { rim: 0xef4444, glow: 0xfca5a5, speed: 1.8,  amp: 0.095, label: 'Guardrail Block', dot: '#ef4444' },
     };
 
     function setOrbMode(mode) {
@@ -411,6 +411,35 @@
       else eq.classList.remove('active');
     }
 
+    function buildStudioEnvMap(renderer) {
+      // Procedural photography softbox studio environment so metallic/glass reflections look crisp & realistic
+      const pmrem = new THREE.PMREMGenerator(renderer);
+      const envScene = new THREE.Scene();
+      envScene.background = new THREE.Color(0x0b0b0e);
+
+      const softbox = (w, h, color, pos, rot) => {
+        const m = new THREE.Mesh(
+          new THREE.PlaneGeometry(w, h),
+          new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide })
+        );
+        m.position.set(...pos);
+        m.rotation.set(...rot);
+        envScene.add(m);
+      };
+      // Overhead key softbox
+      softbox(10, 6, 0xffffff, [0, 6, 2], [Math.PI / 2.2, 0, 0]);
+      // Left cool silver strip light
+      softbox(3, 9, 0xdbeafe, [-7, 1, 2], [0, Math.PI / 2.3, 0]);
+      // Right warm-neutral rim strip
+      softbox(2.5, 8, 0xf4f4f5, [7, 0.5, -1], [0, -Math.PI / 2.1, 0]);
+      // Subtle floor bounce
+      softbox(12, 12, 0x1e293b, [0, -6, 0], [-Math.PI / 2, 0, 0]);
+
+      const envRT = pmrem.fromScene(envScene, 0.04);
+      pmrem.dispose();
+      return envRT.texture;
+    }
+
     function initStudio3D() {
       if (typeof THREE === 'undefined') return;
       const canvas = document.getElementById('orb-canvas');
@@ -419,54 +448,64 @@
       renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
       renderer.setSize(stage.clientWidth, stage.clientHeight);
       renderer.toneMapping = THREE.ACESFilmicToneMapping;
-      renderer.toneMappingExposure = 1.15;
+      renderer.toneMappingExposure = 1.25;
 
       const scene = new THREE.Scene();
-      const camera = new THREE.PerspectiveCamera(38, stage.clientWidth / stage.clientHeight, 0.1, 100);
-      camera.position.set(0, 0.15, 5.2);
+      scene.environment = buildStudioEnvMap(renderer);
+
+      const camera = new THREE.PerspectiveCamera(34, stage.clientWidth / stage.clientHeight, 0.1, 100);
+      camera.position.set(0, 0.05, 4.4);
 
       const rig = new THREE.Group();
       scene.add(rig);
 
-      // Sculptural brushed titanium torus knot (Stripe / Apple industrial design aesthetic)
-      const knotGeo = new THREE.TorusKnotGeometry(1.02, 0.27, 220, 36, 2, 3);
-      const knotMat = new THREE.MeshPhysicalMaterial({
-        color: 0x27272a,
-        metalness: 0.88,
-        roughness: 0.22,
-        clearcoat: 0.75,
-        clearcoatRoughness: 0.16,
+      // High-resolution smooth liquid-chrome / dark glass acoustic sphere
+      const geo = new THREE.SphereGeometry(1.08, 72, 72);
+      const basePos = new Float32Array(geo.attributes.position.array);
+
+      const mat = new THREE.MeshPhysicalMaterial({
+        color: 0x18181c,
+        metalness: 0.92,
+        roughness: 0.11,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.06,
+        envMapIntensity: 1.55,
       });
-      const knotMesh = new THREE.Mesh(knotGeo, knotMat);
-      rig.add(knotMesh);
+      const sphere = new THREE.Mesh(geo, mat);
+      rig.add(sphere);
 
-      // Hairline precision latitude ring
-      const ringGeo = new THREE.TorusGeometry(1.88, 0.008, 12, 128);
-      const ringMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.16 });
-      const ring = new THREE.Mesh(ringGeo, ringMat);
-      ring.rotation.x = Math.PI / 2.25;
-      rig.add(ring);
+      // Delicate equatorial precision dot orbit (120 crisp micro-particles)
+      const dotCount = 120;
+      const dotGeo = new THREE.BufferGeometry();
+      const dotArr = new Float32Array(dotCount * 3);
+      for (let i = 0; i < dotCount; i++) {
+        const a = (i / dotCount) * Math.PI * 2;
+        const r = 1.58 + (i % 3 === 0 ? 0.06 : 0);
+        dotArr[i * 3] = Math.cos(a) * r;
+        dotArr[i * 3 + 1] = Math.sin(a * 3) * 0.05;
+        dotArr[i * 3 + 2] = Math.sin(a) * r;
+      }
+      dotGeo.setAttribute('position', new THREE.BufferAttribute(dotArr, 3));
+      const dotMat = new THREE.PointsMaterial({ color: 0xe4e4e7, size: 0.026, transparent: true, opacity: 0.55 });
+      const orbitDots = new THREE.Points(dotGeo, dotMat);
+      orbitDots.rotation.x = 0.32;
+      orbitDots.rotation.z = -0.14;
+      rig.add(orbitDots);
 
-      // Studio three-point lighting
-      scene.add(new THREE.AmbientLight(0xffffff, 0.45));
-      const keyLight = new THREE.DirectionalLight(0xffffff, 2.2);
-      keyLight.position.set(4, 5, 4);
-      scene.add(keyLight);
-
-      const fillLight = new THREE.PointLight(0xe4e4e7, 1.4, 14);
-      fillLight.position.set(-4, -2, 3);
-      scene.add(fillLight);
-
-      const rimLight = new THREE.PointLight(0x93c5fd, 3.2, 14);
-      rimLight.position.set(-2.5, 3, -2.5);
+      // Studio accent lights
+      const rimLight = new THREE.PointLight(0x60a5fa, 3.8, 12);
+      rimLight.position.set(-2.6, 1.8, 2.2);
       scene.add(rimLight);
 
-      // Subtle drag / cursor parallax
+      const backLight = new THREE.PointLight(0xffffff, 2.4, 12);
+      backLight.position.set(2.5, -1.5, 2.5);
+      scene.add(backLight);
+
       let targetX = 0, targetY = 0;
       stage.addEventListener('mousemove', (e) => {
         const rect = stage.getBoundingClientRect();
-        targetX = ((e.clientX - rect.left) / rect.width - 0.5) * 0.9;
-        targetY = ((e.clientY - rect.top) / rect.height - 0.5) * 0.6;
+        targetX = ((e.clientX - rect.left) / rect.width - 0.5) * 0.85;
+        targetY = ((e.clientY - rect.top) / rect.height - 0.5) * 0.55;
       });
       stage.addEventListener('mouseleave', () => { targetX = 0; targetY = 0; });
 
@@ -477,25 +516,44 @@
       });
 
       const clock = new THREE.Clock();
-      const targetRim = new THREE.Color();
+      const targetRimColor = new THREE.Color();
+      const targetDotColor = new THREE.Color();
+      let phase = 0;
+      let curAmp = 0.055;
 
       function animate() {
         requestAnimationFrame(animate);
-        const t = clock.getElapsedTime();
+        const dt = Math.min(clock.getDelta(), 0.05);
         const cfg = MODES[orbMode] || MODES.idle;
 
-        targetRim.setHex(cfg.rim);
-        rimLight.color.lerp(targetRim, 0.08);
+        phase += dt * cfg.speed;
+        curAmp += (cfg.amp - curAmp) * 0.08;
 
-        knotMesh.rotation.y += cfg.speed;
-        knotMesh.rotation.x += cfg.speed * 0.35;
-        ring.rotation.z -= cfg.speed * 0.5;
+        // Smooth harmonic liquid-metal surface undulation
+        const pos = geo.attributes.position;
+        for (let i = 0; i < pos.count; i++) {
+          const bx = basePos[i * 3];
+          const by = basePos[i * 3 + 1];
+          const bz = basePos[i * 3 + 2];
+          const wave =
+            Math.sin(bx * 2.6 + phase * 1.3) * Math.cos(by * 2.4 - phase * 0.9) * 0.55 +
+            Math.sin(bz * 3.1 + phase * 1.7) * 0.45;
+          const k = 1.0 + wave * curAmp;
+          pos.setXYZ(i, bx * k, by * k, bz * k);
+        }
+        pos.needsUpdate = true;
+        geo.computeVertexNormals();
 
-        const s = 1 + Math.sin(t * 2.8) * cfg.scaleAmp;
-        knotMesh.scale.set(s, s, s);
+        targetRimColor.setHex(cfg.rim);
+        targetDotColor.setHex(cfg.glow);
+        rimLight.color.lerp(targetRimColor, 0.08);
+        dotMat.color.lerp(targetDotColor, 0.08);
 
-        rig.rotation.y += (targetX - rig.rotation.y) * 0.06;
-        rig.rotation.x += (targetY - rig.rotation.x) * 0.06;
+        sphere.rotation.y += dt * 0.18;
+        orbitDots.rotation.y -= dt * 0.22;
+
+        rig.rotation.y += (targetX - rig.rotation.y) * 0.05;
+        rig.rotation.x += (targetY - rig.rotation.x) * 0.05;
 
         renderer.render(scene, camera);
       }
