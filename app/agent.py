@@ -190,7 +190,10 @@ class HelpdeskAgent:
                 re.I,
             )
         )
-        if explicit_policy and not (_EMP_ID_RE.search(q) or wants_create_ticket or wants_apply_leave or wants_software):
+        explicit_personal = bool(
+            re.search(r"\b(do\s+i\s+have|have\s+i\s+used|my\s+leaves?|my\s+balance|my\s+laptop|my\s+hardware|my\s+assets?|my\s+tickets?|assigned\s+to\s+me|days\s+left)\b", q, re.I)
+        )
+        if explicit_policy and not (_EMP_ID_RE.search(q) or explicit_personal or wants_create_ticket or wants_apply_leave or wants_software):
             # e.g., "My WireGuard VPN keeps disconnecting on macOS" -> policy RAG!
             wants_personal_lookup = False
 
