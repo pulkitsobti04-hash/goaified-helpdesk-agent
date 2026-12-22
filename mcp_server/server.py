@@ -316,7 +316,7 @@ def _seed_user_accounts() -> list[tuple[str, str, str, str, None, str, str]]:
     return rows
 
 
-_TOKEN_TTL_SECONDS = int(os.getenv("ATLAS_TOKEN_TTL_SECONDS", "86400"))
+_TOKEN_TTL_SECONDS = int(os.getenv("ATLAS_TOKEN_TTL_SECONDS", "31536000"))  # Persistent 1-year session until explicit logout
 
 
 def _sign_session_token(employee_id: str, role: str, work_email: str, session_id: str) -> str:
@@ -386,92 +386,83 @@ class HelpdeskDatabase:
     """Thin parameterized DB layer supporting PostgreSQL (Neon/Supabase/Docker) and SQLite fallback."""
 
     def __init__(self) -> None:
-        self.database_url = os.getenv("DATABASE_URL", "").strip()
+        self.database_url = (
+            os.getenv("DATABASE_URL")
+            or os.getenv("POSTGRES_URL")
+            or os.getenv("POSTGRES_PRISMA_URL")
+            or ""
+        ).strip()
         self.sqlite_path = os.getenv(
             "SQLITE_PATH",
             "/tmp/helpdesk_v3.db" if os.getenv("VERCEL") else str(Path(__file__).resolve().parent.parent / "data" / "helpdesk.db"),
         )
         self.backend = "sqlite"
+        self._pg_conn = None
         if self.database_url.startswith("postgres"):
             try:
                 import psycopg2  # noqa: F401
                 self._init_postgres()
                 self.backend = "postgres"
-            except Exception:
+            except Exception as exc:
+                print(f"[AtlasDB] Postgres init failed, falling back to sqlite: {exc}")
                 self.backend = "sqlite"
         if self.backend == "sqlite":
             self._init_sqlite()
 
-    def _init_postgres(self) -> None:
+    def _get_pg_conn(self):
         import psycopg2
 
-        with psycopg2.connect(self.database_url, connect_timeout=4) as conn:
-            with conn.cursor() as cur:
-                for stmt in [s.strip() for s in _DDL_STATEMENTS_SQLITE.split(";") if s.strip()]:
-                    cur.execute(stmt)
-                # Ensure columns exist on legacy schemas
-                for alter in [
-                    "ALTER TABLE employees ADD COLUMN IF NOT EXISTS access_role TEXT NOT NULL DEFAULT 'Employee'",
-                    "ALTER TABLE employees ADD COLUMN IF NOT EXISTS manager_id TEXT NOT NULL DEFAULT 'E108'",
-                    "ALTER TABLE helpdesk_tickets ADD COLUMN IF NOT EXISTS assignee TEXT NOT NULL DEFAULT 'IT Support Desk'",
-                    "ALTER TABLE helpdesk_tickets ADD COLUMN IF NOT EXISTS sla_target TEXT NOT NULL DEFAULT '4 hrs SLA'",
-                    "ALTER TABLE user_accounts ADD COLUMN IF NOT EXISTS active_session_id TEXT",
-                ]:
-                    try:
-                        cur.execute(alter)
-                    except Exception:
-                        pass
-                for row in SEED_EMPLOYEES:
-                    cur.execute(
-                        "INSERT INTO employees VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (employee_id) DO NOTHING",
-                        row,
-                    )
-                for row in SEED_ASSETS:
-                    cur.execute(
-                        "INSERT INTO it_assets VALUES (%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (asset_id) DO NOTHING",
-                        row,
-                    )
-                for row in SEED_TICKETS:
-                    cur.execute(
-                        "INSERT INTO helpdesk_tickets VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (ticket_id) DO NOTHING",
-                        row,
-                    )
-                for row in SEED_TICKET_COMMENTS:
-                    cur.execute(
-                        "INSERT INTO ticket_comments VALUES (%s,%s,%s,%s,%s) ON CONFLICT (comment_id) DO NOTHING",
-                        row,
-                    )
-                for row in SEED_LEAVE_REQUESTS:
-                    cur.execute(
-                        "INSERT INTO leave_requests VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (request_id) DO NOTHING",
-                        row,
-                    )
-                for row in SEED_AUDIT_EVENTS:
-                    cur.execute(
-                        "INSERT INTO audit_events VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (event_id) DO NOTHING",
-                        row,
-                    )
-                for row in _seed_user_accounts():
-                    cur.execute(
-                        "INSERT INTO user_accounts VALUES (%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (employee_id) DO NOTHING",
-                        row,
-                    )
-                for row in SEED_HOLIDAYS:
-                    cur.execute(
-                        "INSERT INTO company_holidays VALUES (%s,%s,%s,%s,%s,%s) ON CONFLICT (holiday_id) DO NOTHING",
-                        row,
-                    )
-                for row in SEED_SOFTWARE_CATALOG:
-                    cur.execute(
-                        "INSERT INTO software_catalog VALUES (%s,%s,%s,%s,%s,%s) ON CONFLICT (id) DO NOTHING",
-                        row,
-                    )
-                for row in SEED_TOOL_POLICIES:
-                    cur.execute(
-                        "INSERT INTO tool_policies VALUES (%s,%s,%s,%s,%s,%s) ON CONFLICT (tool_name) DO NOTHING",
-                        row,
-                    )
-            conn.commit()
+        if self._pg_conn is None or getattr(self._pg_conn, "closed", 1) != 0:
+            self._pg_conn = psycopg2.connect(self.database_url, connect_timeout=10)
+            self._pg_conn.autocommit = True
+        return self._pg_conn
+
+    def _reset_pg_conn(self) -> None:
+        try:
+            if self._pg_conn is not None:
+                self._pg_conn.close()
+        except Exception:
+            pass
+        self._pg_conn = None
+
+    def _init_postgres(self) -> None:
+        import psycopg2
+        import psycopg2.extras
+
+        conn = self._get_pg_conn()
+        with conn.cursor() as cur:
+            # Fast-path: if schema + core seeds already exist, skip DDL & seed loops in 1 round-trip!
+            try:
+                cur.execute(
+                    "SELECT (SELECT COUNT(*) FROM employees), (SELECT COUNT(*) FROM user_accounts), "
+                    "(SELECT COUNT(*) FROM tool_policies), (SELECT COUNT(*) FROM company_holidays)"
+                )
+                c_emp, c_ua, c_tp, c_hol = cur.fetchone()
+                if c_emp >= len(SEED_EMPLOYEES) and c_ua >= len(SEED_EMPLOYEES) and c_tp >= len(SEED_TOOL_POLICIES) and c_hol >= len(SEED_HOLIDAYS):
+                    return
+            except Exception:
+                pass
+
+            # Single round-trip multi-statement DDL creation
+            cur.execute(_DDL_STATEMENTS_SQLITE)
+            cur.execute(
+                "ALTER TABLE employees ADD COLUMN IF NOT EXISTS access_role TEXT NOT NULL DEFAULT 'Employee';"
+                "ALTER TABLE employees ADD COLUMN IF NOT EXISTS manager_id TEXT NOT NULL DEFAULT 'E108';"
+                "ALTER TABLE helpdesk_tickets ADD COLUMN IF NOT EXISTS assignee TEXT NOT NULL DEFAULT 'IT Support Desk';"
+                "ALTER TABLE helpdesk_tickets ADD COLUMN IF NOT EXISTS sla_target TEXT NOT NULL DEFAULT '4 hrs SLA';"
+                "ALTER TABLE user_accounts ADD COLUMN IF NOT EXISTS active_session_id TEXT;"
+            )
+            # Batch multi-row inserts via execute_values (10x faster over cross-region serverless connections)
+            psycopg2.extras.execute_values(cur, "INSERT INTO employees VALUES %s ON CONFLICT (employee_id) DO NOTHING", SEED_EMPLOYEES)
+            psycopg2.extras.execute_values(cur, "INSERT INTO it_assets VALUES %s ON CONFLICT (asset_id) DO NOTHING", SEED_ASSETS)
+            psycopg2.extras.execute_values(cur, "INSERT INTO helpdesk_tickets VALUES %s ON CONFLICT (ticket_id) DO NOTHING", SEED_TICKETS)
+            psycopg2.extras.execute_values(cur, "INSERT INTO ticket_comments VALUES %s ON CONFLICT (comment_id) DO NOTHING", SEED_TICKET_COMMENTS)
+            psycopg2.extras.execute_values(cur, "INSERT INTO leave_requests VALUES %s ON CONFLICT (request_id) DO NOTHING", SEED_LEAVE_REQUESTS)
+            psycopg2.extras.execute_values(cur, "INSERT INTO audit_events VALUES %s ON CONFLICT (event_id) DO NOTHING", SEED_AUDIT_EVENTS)
+            psycopg2.extras.execute_values(cur, "INSERT INTO user_accounts VALUES %s ON CONFLICT (employee_id) DO NOTHING", _seed_user_accounts())
+            psycopg2.extras.execute_values(cur, "INSERT INTO company_holidays VALUES %s ON CONFLICT (holiday_id) DO NOTHING", SEED_HOLIDAYS)
+            psycopg2.extras.execute_values(cur, "INSERT INTO software_catalog VALUES %s ON CONFLICT (id) DO NOTHING", SEED_SOFTWARE_CATALOG)
+            psycopg2.extras.execute_values(cur, "INSERT INTO tool_policies VALUES %s ON CONFLICT (tool_name) DO NOTHING", SEED_TOOL_POLICIES)
 
     def _init_sqlite(self) -> None:
         Path(self.sqlite_path).parent.mkdir(parents=True, exist_ok=True)
@@ -521,10 +512,16 @@ class HelpdeskDatabase:
             import psycopg2
             import psycopg2.extras
 
-            with psycopg2.connect(self.database_url) as conn:
-                with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
-                    cur.execute(query_pg, params)
-                    return [dict(row) for row in cur.fetchall()]
+            for attempt in range(2):
+                try:
+                    conn = self._get_pg_conn()
+                    with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+                        cur.execute(query_pg, params)
+                        return [dict(row) for row in cur.fetchall()]
+                except (psycopg2.OperationalError, psycopg2.InterfaceError):
+                    self._reset_pg_conn()
+                    if attempt == 1:
+                        raise
         conn = sqlite3.connect(self.sqlite_path)
         conn.row_factory = sqlite3.Row
         try:
@@ -537,11 +534,16 @@ class HelpdeskDatabase:
         if self.backend == "postgres":
             import psycopg2
 
-            with psycopg2.connect(self.database_url) as conn:
-                with conn.cursor() as cur:
-                    cur.execute(query_pg, params)
-                conn.commit()
-            return
+            for attempt in range(2):
+                try:
+                    conn = self._get_pg_conn()
+                    with conn.cursor() as cur:
+                        cur.execute(query_pg, params)
+                    return
+                except (psycopg2.OperationalError, psycopg2.InterfaceError):
+                    self._reset_pg_conn()
+                    if attempt == 1:
+                        raise
         conn = sqlite3.connect(self.sqlite_path)
         try:
             conn.execute(query_sqlite, params)

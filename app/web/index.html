@@ -662,14 +662,14 @@
             <div class="brand-sub">Enterprise HR &amp; IT Operations</div>
           </div>
         </div>
-        <span class="kbd-pill" style="color:#6ee7b7;border-color:rgba(16,185,129,0.3)">● Single-Session Auth</span>
+        <span class="kbd-pill" style="color:#6ee7b7;border-color:rgba(16,185,129,0.3)" data-i18n="gate_badge">● Single-Session Auth</span>
       </div>
 
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
         <div class="glass-tabs" id="gateAuthTabs">
-          <button class="glass-tab active" data-gate-tab="signin" onclick="switchGateTab('signin')">Sign In</button>
-          <button class="glass-tab" data-gate-tab="register" onclick="switchGateTab('register')">Create Account</button>
-          <button class="glass-tab" data-gate-tab="sso" onclick="switchGateTab('sso')">Enterprise SSO</button>
+          <button class="glass-tab active" data-gate-tab="signin" onclick="switchGateTab('signin')" data-i18n="auth_tab_signin">Sign In</button>
+          <button class="glass-tab" data-gate-tab="register" onclick="switchGateTab('register')" data-i18n="auth_tab_register">Create Account</button>
+          <button class="glass-tab" data-gate-tab="sso" onclick="switchGateTab('sso')" data-i18n="auth_tab_sso">Enterprise SSO</button>
         </div>
         <div class="glass-tabs" id="gateLangTabs">
           <button class="glass-tab active" data-lang="en" onclick="setLanguage('en')">EN</button>
@@ -683,21 +683,21 @@
 
       <!-- GATE PANE 1: SIGN IN -->
       <div id="gatePane-signin" style="display:flex;flex-direction:column;gap:12px">
-        <div style="font-size:12px;color:var(--text-2);line-height:1.5">
-          Authenticate with your work email and password. Only <strong>one authenticated user</strong> can access their RBAC-scoped workspace at a time.
+        <div style="font-size:12px;color:var(--text-2);line-height:1.5" data-i18n="gate_signin_desc">
+          Authenticate with your work email and password. You stay signed in persistently until you explicitly sign out.
         </div>
         <div class="form-row">
-          <label class="form-label">Work Email or Employee ID</label>
-          <input id="gateIdent" class="form-input" autocomplete="username" placeholder="name@atlasdesk.io or E102" />
+          <label class="form-label" data-i18n="lbl_email_id">Work Email or Employee ID</label>
+          <input id="gateIdent" class="form-input" autocomplete="username" data-i18n-ph="ph_email_id" placeholder="name@atlasdesk.io or E102" />
         </div>
         <div class="form-row">
-          <label class="form-label">Password</label>
-          <input id="gatePass" type="password" class="form-input" autocomplete="current-password" placeholder="Enter your password" onkeydown="if(event.key==='Enter') submitGateLogin()" />
+          <label class="form-label" data-i18n="lbl_password">Password</label>
+          <input id="gatePass" type="password" class="form-input" autocomplete="current-password" data-i18n-ph="ph_password" placeholder="Enter your password" onkeydown="if(event.key==='Enter') submitGateLogin()" />
         </div>
         <div id="gateLoginErr" style="display:none;color:#fca5a5;font-size:12px"></div>
-        <button class="btn btn-primary" style="width:100%;justify-content:center;height:38px" onclick="submitGateLogin()">Sign In Securely →</button>
+        <button class="btn btn-primary" style="width:100%;justify-content:center;height:38px" onclick="submitGateLogin()" data-i18n="btn_signin_secure">Sign In Securely →</button>
         <details style="font-size:11px;color:var(--text-3);padding:8px 10px;border-radius:9px;background:rgba(255,255,255,0.025);border:1px solid var(--hairline)">
-          <summary style="cursor:pointer;color:var(--text-2);font-weight:500">Evaluator / Sandbox Directory Credentials</summary>
+          <summary style="cursor:pointer;color:var(--text-2);font-weight:500" data-i18n="gate_sandbox_summary">Evaluator / Sandbox Directory Credentials</summary>
           <div style="margin-top:6px;line-height:1.6">
             Default password for seeded accounts: <code>Atlas@2026</code><br/>
             Employee: <code>priya.nair@atlasdesk.io</code> · Manager: <code>rohan.mehta@atlasdesk.io</code><br/>
@@ -708,22 +708,22 @@
 
       <!-- GATE PANE 2: REGISTER -->
       <div id="gatePane-register" style="display:none;flex-direction:column;gap:10px">
-        <div style="font-size:11.5px;color:var(--text-2)">New self-registered accounts are provisioned with the standard <strong>Employee</strong> role. HR Admins can upgrade roles from the People Directory.</div>
+        <div style="font-size:11.5px;color:var(--text-2)" data-i18n="gate_reg_desc">New self-registered accounts are provisioned with the standard Employee role. HR Admins can upgrade roles from the People Directory.</div>
         <div class="grid-2">
-          <div class="form-row"><label class="form-label">Full Name</label><input id="gateRegName" class="form-input" placeholder="Your full name" /></div>
-          <div class="form-row"><label class="form-label">Work Email</label><input id="gateRegEmail" class="form-input" placeholder="you@company.com" /></div>
-          <div class="form-row"><label class="form-label">Password (6+ chars)</label><input id="gateRegPass" type="password" class="form-input" autocomplete="new-password" placeholder="Create strong password" /></div>
-          <div class="form-row"><label class="form-label">Department</label><select id="gateRegDept" class="form-select"><option>Engineering</option><option>Product Engineering</option><option>IT Security</option><option>HR &amp; People Ops</option><option>Design</option><option>Finance</option></select></div>
-          <div class="form-row"><label class="form-label">Role Title</label><input id="gateRegTitle" class="form-input" placeholder="e.g., Software Engineer" /></div>
-          <div class="form-row"><label class="form-label">Office Location</label><select id="gateRegOffice" class="form-select"><option>Delhi</option><option>Bangalore</option><option>Remote</option></select></div>
+          <div class="form-row"><label class="form-label" data-i18n="lbl_fullname">Full Name</label><input id="gateRegName" class="form-input" data-i18n-ph="ph_fullname" placeholder="Your full name" /></div>
+          <div class="form-row"><label class="form-label" data-i18n="lbl_work_email">Work Email</label><input id="gateRegEmail" class="form-input" data-i18n-ph="ph_work_email" placeholder="you@company.com" /></div>
+          <div class="form-row"><label class="form-label" data-i18n="lbl_pass_min">Password (6+ chars)</label><input id="gateRegPass" type="password" class="form-input" autocomplete="new-password" data-i18n-ph="ph_pass_new" placeholder="Create strong password" /></div>
+          <div class="form-row"><label class="form-label" data-i18n="lbl_dept">Department</label><select id="gateRegDept" class="form-select"><option>Engineering</option><option>Product Engineering</option><option>IT Security</option><option>HR &amp; People Ops</option><option>Design</option><option>Finance</option></select></div>
+          <div class="form-row"><label class="form-label" data-i18n="lbl_role_title">Role Title</label><input id="gateRegTitle" class="form-input" data-i18n-ph="ph_role_title" placeholder="e.g., Software Engineer" /></div>
+          <div class="form-row"><label class="form-label" data-i18n="lbl_office">Office Location</label><select id="gateRegOffice" class="form-select"><option>Delhi</option><option>Bangalore</option><option>Remote</option></select></div>
         </div>
         <div id="gateRegErr" style="display:none;color:#fca5a5;font-size:12px"></div>
-        <button class="btn btn-primary" style="width:100%;justify-content:center;height:38px" onclick="submitGateRegister()">Create Employee Account →</button>
+        <button class="btn btn-primary" style="width:100%;justify-content:center;height:38px" onclick="submitGateRegister()" data-i18n="btn_create_emp">Create Employee Account →</button>
       </div>
 
       <!-- GATE PANE 3: ENTERPRISE SSO -->
       <div id="gatePane-sso" style="display:none;flex-direction:column;gap:10px">
-        <div style="font-size:12px;color:var(--text-2)">Authenticate a single signed SSO session via your corporate identity provider:</div>
+        <div style="font-size:12px;color:var(--text-2)" data-i18n="gate_sso_desc">Authenticate a single signed SSO session via your corporate identity provider:</div>
         <div class="grid-2">
           <button class="sso-card" onclick="submitSSO('E102', 'Okta Enterprise SSO')">
             <div style="display:flex;justify-content:space-between;align-items:center"><span class="role-tag emp">Employee</span><span class="kbd-pill">Okta</span></div>
@@ -767,7 +767,7 @@
 
       <!-- Locked Single-User Authenticated Profile Card (No Unauthenticated Persona Switching!) -->
       <div class="persona-box">
-        <div class="persona-label"><span>Verified Session</span><span id="personaRoleBadge" class="role-tag emp">Employee</span></div>
+        <div class="persona-label"><span data-i18n="sb_verified_session">Verified Session</span><span id="personaRoleBadge" class="role-tag emp">Employee</span></div>
         <div class="user-profile-row">
           <div class="user-avatar" id="personaAvatar">PN</div>
           <div style="min-width:0;flex:1">
@@ -777,8 +777,8 @@
         </div>
         <div class="persona-meta" id="personaMeta">Sign in to access your workspace</div>
         <div style="display:flex;gap:6px;margin-top:3px">
-          <button class="btn btn-subtle" style="flex:1;height:25px;font-size:10.5px;justify-content:center" onclick="switchView('account')">Account</button>
-          <button class="btn btn-subtle" style="flex:1;height:25px;font-size:10.5px;justify-content:center;color:#fca5a5" onclick="signOutUser()">Sign Out</button>
+          <button class="btn btn-subtle" style="flex:1;height:25px;font-size:10.5px;justify-content:center" onclick="switchView('account')" data-i18n="sb_account">Account</button>
+          <button class="btn btn-subtle" style="flex:1;height:25px;font-size:10.5px;justify-content:center;color:#fca5a5" onclick="signOutUser()" data-i18n="btn_signout">Sign Out</button>
         </div>
       </div>
 
@@ -1153,16 +1153,16 @@
 
           <!-- AUTH PANE 1: SIGN IN -->
           <div class="card" id="authPane-signin">
-            <div class="card-title"><span data-i18n="auth_signin_title">Switch Account via Work Email &amp; Password</span><span class="kbd-pill">PBKDF2 + 24h HMAC</span></div>
-            <div class="card-sub">Signing in revokes your previous session immediately and binds all API requests to the newly verified account.</div>
+            <div class="card-title"><span data-i18n="auth_signin_title">Switch Account via Work Email &amp; Password</span><span class="kbd-pill">PBKDF2 + Persistent HMAC</span></div>
+            <div class="card-sub" data-i18n="auth_signin_sub">Signing in revokes your previous session immediately and binds all API requests to the newly verified account.</div>
             <div class="grid-2" style="margin-top:6px">
               <div class="form-row">
                 <label class="form-label" data-i18n="lbl_email_id">Work Email or Employee ID</label>
-                <input id="loginIdent" class="form-input" autocomplete="username" placeholder="name@atlasdesk.io or E102" />
+                <input id="loginIdent" class="form-input" autocomplete="username" data-i18n-ph="ph_email_id" placeholder="name@atlasdesk.io or E102" />
               </div>
               <div class="form-row">
                 <label class="form-label" data-i18n="lbl_password">Password</label>
-                <input id="loginPass" type="password" class="form-input" autocomplete="current-password" placeholder="Enter your password" onkeydown="if(event.key==='Enter') submitLogin()" />
+                <input id="loginPass" type="password" class="form-input" autocomplete="current-password" data-i18n-ph="ph_password" placeholder="Enter your password" onkeydown="if(event.key==='Enter') submitLogin()" />
               </div>
             </div>
             <div id="loginError" style="display:none;color:#fca5a5;font-size:12px"></div>
@@ -1174,14 +1174,14 @@
           <!-- AUTH PANE 2: REGISTER / ONBOARD -->
           <div class="card" id="authPane-register" style="display:none">
             <div class="card-title"><span data-i18n="auth_reg_title">Create New Employee Account</span><span class="kbd-pill">Standard Employee Role</span></div>
-            <div class="card-sub">Provisions an Employee ID, leave balances (20 Annual / 10 Sick / 6 Casual), and signed session token. Self-registration is restricted to Employee role; HR Admins can assign Manager/Admin roles in People Directory.</div>
+            <div class="card-sub" data-i18n="gate_reg_desc">New self-registered accounts are provisioned with the standard Employee role. HR Admins can upgrade roles from the People Directory.</div>
             <div class="grid-2" style="margin-top:6px">
-              <div class="form-row"><label class="form-label">Full Name</label><input id="regName" class="form-input" placeholder="Your full name" /></div>
-              <div class="form-row"><label class="form-label">Work Email</label><input id="regEmail" class="form-input" placeholder="you@company.com" /></div>
-              <div class="form-row"><label class="form-label">Password (min 6 chars)</label><input id="regPass" type="password" class="form-input" autocomplete="new-password" placeholder="Create strong password" /></div>
-              <div class="form-row"><label class="form-label">Department</label><select id="regDept" class="form-select"><option>Engineering</option><option>Product Engineering</option><option>IT Security</option><option>HR &amp; People Ops</option><option>Design</option><option>Finance</option></select></div>
-              <div class="form-row"><label class="form-label">Role Title</label><input id="regTitle" class="form-input" placeholder="e.g., Software Engineer" /></div>
-              <div class="form-row"><label class="form-label">Office Location</label><select id="regOffice" class="form-select"><option>Delhi</option><option>Bangalore</option><option>Remote</option></select></div>
+              <div class="form-row"><label class="form-label" data-i18n="lbl_fullname">Full Name</label><input id="regName" class="form-input" data-i18n-ph="ph_fullname" placeholder="Your full name" /></div>
+              <div class="form-row"><label class="form-label" data-i18n="lbl_work_email">Work Email</label><input id="regEmail" class="form-input" data-i18n-ph="ph_work_email" placeholder="you@company.com" /></div>
+              <div class="form-row"><label class="form-label" data-i18n="lbl_pass_min">Password (6+ chars)</label><input id="regPass" type="password" class="form-input" autocomplete="new-password" data-i18n-ph="ph_pass_new" placeholder="Create strong password" /></div>
+              <div class="form-row"><label class="form-label" data-i18n="lbl_dept">Department</label><select id="regDept" class="form-select"><option>Engineering</option><option>Product Engineering</option><option>IT Security</option><option>HR &amp; People Ops</option><option>Design</option><option>Finance</option></select></div>
+              <div class="form-row"><label class="form-label" data-i18n="lbl_role_title">Role Title</label><input id="regTitle" class="form-input" data-i18n-ph="ph_role_title" placeholder="e.g., Software Engineer" /></div>
+              <div class="form-row"><label class="form-label" data-i18n="lbl_office">Office Location</label><select id="regOffice" class="form-select"><option>Delhi</option><option>Bangalore</option><option>Remote</option></select></div>
             </div>
             <div id="regError" style="display:none;color:#fca5a5;font-size:12px"></div>
             <div style="display:flex;justify-content:flex-end;margin-top:4px">
@@ -1192,7 +1192,7 @@
           <!-- AUTH PANE 3: ENTERPRISE SSO -->
           <div class="card" id="authPane-sso" style="display:none">
             <div class="card-title"><span data-i18n="auth_sso_title">1-Click Enterprise SSO Role Sign-In</span><span class="kbd-pill">Okta · Google · Entra ID</span></div>
-            <div class="card-sub">Switch authenticated RBAC roles instantly with a signed session token to test cross-employee blocking, manager approvals, and admin ops.</div>
+            <div class="card-sub" data-i18n="gate_sso_desc">Authenticate a single signed SSO session via your corporate identity provider:</div>
             <div class="grid-2" style="margin-top:6px">
               <button class="sso-card" onclick="submitSSO('E102', 'Okta Enterprise SSO')">
                 <div style="display:flex;justify-content:space-between;align-items:center"><span class="role-tag emp">Employee</span><span class="kbd-pill">Okta SSO</span></div>
@@ -1960,6 +1960,15 @@
         st_input: 'Input Shield', st_route: 'Router', st_exec: 'Knowledge / DB', st_out: 'PII Verify',
         rail_shield_title: '● Security Shield Active', rail_zero_pii: 'Zero PII Mode', rail_shield_sub: 'Every text, screenshot, and voice message passes through input threat filtering, verified company sources, and automatic PII redaction.', rail_summary_title: 'Live Workspace Summary',
         auth_heading: 'Workspace Identity & Access Portal', auth_sub: 'Sign in with your corporate credentials, register a new employee profile, or launch Enterprise SSO.', auth_tab_signin: 'Sign In', auth_tab_register: 'Create Account', auth_tab_sso: 'Enterprise SSO', btn_signout: 'Sign Out',
+        gate_badge: '● Single-Session Auth', gate_signin_desc: 'Authenticate with your work email and password. You stay signed in persistently until you explicitly sign out.',
+        gate_sandbox_summary: 'Evaluator / Sandbox Directory Credentials', gate_reg_desc: 'New self-registered accounts are provisioned with the standard Employee role. HR Admins can upgrade roles from the People Directory.',
+        gate_sso_desc: 'Authenticate a single signed SSO session via your corporate identity provider:',
+        auth_signin_title: 'Switch Account via Work Email & Password', auth_signin_sub: 'Signing in revokes your previous session immediately and binds all API requests to the newly verified account.',
+        auth_reg_title: 'Create New Employee Account', auth_sso_title: '1-Click Enterprise SSO Role Sign-In',
+        lbl_email_id: 'Work Email or Employee ID', lbl_password: 'Password', lbl_fullname: 'Full Name', lbl_work_email: 'Work Email', lbl_pass_min: 'Password (6+ chars)', lbl_dept: 'Department', lbl_role_title: 'Role Title', lbl_office: 'Office Location',
+        ph_email_id: 'name@atlasdesk.io or E102', ph_password: 'Enter your password', ph_fullname: 'Your full name', ph_work_email: 'you@company.com', ph_pass_new: 'Create strong password', ph_role_title: 'e.g., Software Engineer',
+        btn_signin_secure: 'Sign In Securely →', btn_signin_submit: 'Sign In to Workspace →', btn_create_emp: 'Create Employee Account →', btn_create_acc: 'Create Account & Sign In →',
+        sb_verified_session: 'Verified Session', sb_account: 'Account',
         ribbon: [
           ['Hinglish leaves', 'Bhai meri kitni leaves bachi hain?', false],
           ['Compound: Laptop + Wi-Fi', 'What about my laptop and wifi?', false],
@@ -1998,6 +2007,15 @@
         st_input: 'इनपुट शील्ड', st_route: 'राउटर', st_exec: 'ज्ञान / DB', st_out: 'PII जांच',
         rail_shield_title: '● सुरक्षा शील्ड सक्रिय', rail_zero_pii: 'शून्य PII मोड', rail_shield_sub: 'प्रत्येक टेक्स्ट, स्क्रीनशॉट और वॉइस संदेश सुरक्षा फ़िल्टर, प्रमाणित स्रोतों और स्वचालित PII रेडैक्शन से गुजरता है।', rail_summary_title: 'लाइव कार्यक्षेत्र सारांश',
         auth_heading: 'कार्यक्षेत्र पहचान और लॉगिन पोर्टल', auth_sub: 'अपने कॉर्पोरेट ईमेल से लॉगिन करें, नया खाता बनाएं या Enterprise SSO उपयोग करें।', auth_tab_signin: 'लॉगिन', auth_tab_register: 'खाता बनाएं', auth_tab_sso: 'एंटरप्राइज़ SSO', btn_signout: 'लॉगआउट',
+        gate_badge: '● सिंगल-सेशन सुरक्षा', gate_signin_desc: 'अपने कॉर्पोरेट ईमेल और पासवर्ड से लॉगिन करें। जब तक आप स्वयं लॉगआउट न करें, आप लॉगिन बने रहेंगे।',
+        gate_sandbox_summary: 'सैंडबॉक्स / डेमो खाते की जानकारी', gate_reg_desc: 'नए खातों को मानक Employee भूमिका दी जाती है। HR Admin पीपल डायरेक्टरी से भूमिका अपग्रेड कर सकते हैं।',
+        gate_sso_desc: 'अपने कॉर्पोरेट पहचान प्रदाता (SSO) से सुरक्षित सिंगल सेशन लॉगिन करें:',
+        auth_signin_title: 'ईमेल और पासवर्ड से खाता बदलें', auth_signin_sub: 'नया लॉगिन करते ही पुराना सेशन समाप्त हो जाता है और सभी API कॉल नए खाते से जुड़ते हैं।',
+        auth_reg_title: 'नया कर्मचारी खाता बनाएं', auth_sso_title: '1-क्लिक एंटरप्राइज़ SSO लॉगिन',
+        lbl_email_id: 'कार्य ईमेल या कर्मचारी ID', lbl_password: 'पासवर्ड', lbl_fullname: 'पूरा नाम', lbl_work_email: 'कार्य ईमेल', lbl_pass_min: 'पासवर्ड (कम से कम 6 अक्षर)', lbl_dept: 'विभाग', lbl_role_title: 'पदनाम', lbl_office: 'कार्यालय स्थान',
+        ph_email_id: 'name@atlasdesk.io या E102', ph_password: 'अपना पासवर्ड दर्ज करें', ph_fullname: 'आपका पूरा नाम', ph_work_email: 'you@company.com', ph_pass_new: 'मज़बूत पासवर्ड बनाएं', ph_role_title: 'जैसे: Software Engineer',
+        btn_signin_secure: 'सुरक्षित लॉगिन करें →', btn_signin_submit: 'कार्यक्षेत्र में लॉगिन करें →', btn_create_emp: 'कर्मचारी खाता बनाएं →', btn_create_acc: 'खाता बनाएं और लॉगिन करें →',
+        sb_verified_session: 'सत्यापित सेशन', sb_account: 'खाता',
         ribbon: [
           ['मेरी छुट्टियाँ', 'मेरी कितनी छुट्टियाँ बाकी हैं?', false],
           ['लैपटॉप और वाई-फाई', 'मेरे लैपटॉप और वाई-फाई की जानकारी बताओ', false],
@@ -2034,6 +2052,15 @@
         st_input: 'Input Shield', st_route: 'Router', st_exec: 'Docs / DB', st_out: 'PII Verify',
         rail_shield_title: '● Security Shield Active', rail_zero_pii: 'Zero PII Mode', rail_shield_sub: 'Har chat, screenshot aur voice message security filter, verified sources aur auto PII redaction se pass hota hai.', rail_summary_title: 'Live Workspace Summary',
         auth_heading: 'Login & Account Identity Portal', auth_sub: 'Work email se sign in karo, naya account banao ya Enterprise SSO use karo.', auth_tab_signin: 'Sign In', auth_tab_register: 'Naya Account', auth_tab_sso: 'Enterprise SSO', btn_signout: 'Sign Out',
+        gate_badge: '● Single-Session Auth', gate_signin_desc: 'Apne work email aur password se login karo. Jab tak tum khud Sign Out na karo, logged in rahoge.',
+        gate_sandbox_summary: 'Demo / Sandbox Login Details', gate_reg_desc: 'Naye self-registered accounts ko standard Employee role milta hai. HR Admin baad mein role upgrade kar sakte hain.',
+        gate_sso_desc: 'Apne company SSO provider se ek verified single session login karo:',
+        auth_signin_title: 'Work Email aur Password se Switch Karo', auth_signin_sub: 'Naya login karte hi purana session revoke ho jata hai aur sab requests naye user se bind hoti hain.',
+        auth_reg_title: 'Naya Employee Account Banao', auth_sso_title: '1-Click Enterprise SSO Login',
+        lbl_email_id: 'Work Email ya Employee ID', lbl_password: 'Password', lbl_fullname: 'Poora Naam', lbl_work_email: 'Work Email', lbl_pass_min: 'Password (6+ chars)', lbl_dept: 'Department', lbl_role_title: 'Role Title', lbl_office: 'Office City',
+        ph_email_id: 'name@atlasdesk.io ya E102', ph_password: 'Apna password daalo', ph_fullname: 'Tumhara poora naam', ph_work_email: 'you@company.com', ph_pass_new: 'Strong password banao', ph_role_title: 'jaise Software Engineer',
+        btn_signin_secure: 'Securely Sign In Karo →', btn_signin_submit: 'Workspace mein Login Karo →', btn_create_emp: 'Employee Account Banao →', btn_create_acc: 'Account Banao & Sign In →',
+        sb_verified_session: 'Verified Session', sb_account: 'Account',
         ribbon: [
           ['Kitni leaves bachi?', 'Bhai meri kitni leaves bachi hain?', false],
           ['Laptop + Wi-Fi dono', 'Mera laptop kaunsa hai aur office wifi issue kaise fix karu?', false],
@@ -2071,6 +2098,15 @@
         st_input: 'Escudo Entrada', st_route: 'Enrutador', st_exec: 'Docs / BD', st_out: 'Verificar PII',
         rail_shield_title: '● Escudo de Seguridad Activo', rail_zero_pii: 'Modo Cero PII', rail_shield_sub: 'Cada mensaje de texto, captura o voz pasa por filtrado de amenazas y redacción automática de PII.', rail_summary_title: 'Resumen del Espacio',
         auth_heading: 'Portal de Identidad y Acceso', auth_sub: 'Inicia sesión con tu correo corporativo, crea una cuenta o usa Enterprise SSO.', auth_tab_signin: 'Iniciar Sesión', auth_tab_register: 'Crear Cuenta', auth_tab_sso: 'SSO Empresarial', btn_signout: 'Cerrar Sesión',
+        gate_badge: '● Sesión Única Segura', gate_signin_desc: 'Inicia sesión con tu correo y contraseña. Permanecerás conectado hasta que cierres sesión manualmente.',
+        gate_sandbox_summary: 'Credenciales de Prueba (Sandbox)', gate_reg_desc: 'Las cuentas nuevas reciben el rol estándar de Empleado. Los administradores de RRHH pueden cambiar roles en el Directorio.',
+        gate_sso_desc: 'Autentica una sesión SSO única a través de tu proveedor corporativo:',
+        auth_signin_title: 'Cambiar Cuenta con Correo y Contraseña', auth_signin_sub: 'Al iniciar sesión se revoca la sesión anterior de inmediato.',
+        auth_reg_title: 'Crear Nueva Cuenta de Empleado', auth_sso_title: 'Acceso SSO Empresarial en 1 Clic',
+        lbl_email_id: 'Correo Corporativo o ID', lbl_password: 'Contraseña', lbl_fullname: 'Nombre Completo', lbl_work_email: 'Correo Corporativo', lbl_pass_min: 'Contraseña (mín. 6)', lbl_dept: 'Departamento', lbl_role_title: 'Puesto', lbl_office: 'Oficina',
+        ph_email_id: 'nombre@atlasdesk.io o E102', ph_password: 'Ingresa tu contraseña', ph_fullname: 'Tu nombre completo', ph_work_email: 'tu@empresa.com', ph_pass_new: 'Crea una contraseña segura', ph_role_title: 'ej., Ingeniero de Software',
+        btn_signin_secure: 'Iniciar Sesión Segura →', btn_signin_submit: 'Entrar al Espacio →', btn_create_emp: 'Crear Cuenta de Empleado →', btn_create_acc: 'Crear Cuenta y Entrar →',
+        sb_verified_session: 'Sesión Verificada', sb_account: 'Cuenta',
         ribbon: [
           ['Mis vacaciones', '¿Cuántos días de vacaciones me quedan?', false],
           ['Portátil + Wi-Fi', '¿Qué portátil tengo asignado y cómo arreglo el Wi-Fi?', false],
@@ -2107,6 +2143,15 @@
         st_input: 'Filtre Entrée', st_route: 'Routeur', st_exec: 'Docs / BD', st_out: 'Vérif. PII',
         rail_shield_title: '● Bouclier Sécurité Actif', rail_zero_pii: 'Mode Zéro PII', rail_shield_sub: 'Chaque message texte, capture ou voix est filtré, vérifié et anonymisé avant réponse.', rail_summary_title: 'Résumé de l’Espace',
         auth_heading: 'Portail Identité & Accès', auth_sub: 'Connectez-vous avec votre email professionnel, créez un compte ou utilisez SSO.', auth_tab_signin: 'Connexion', auth_tab_register: 'Créer Compte', auth_tab_sso: 'SSO Entreprise', btn_signout: 'Déconnexion',
+        gate_badge: '● Session Unique Sécurisée', gate_signin_desc: 'Connectez-vous avec votre email et mot de passe. Vous restez connecté jusqu’à votre déconnexion manuelle.',
+        gate_sandbox_summary: 'Identifiants de Démonstration (Sandbox)', gate_reg_desc: 'Les nouveaux comptes reçoivent le rôle Employé standard. Les Admins RH peuvent modifier les rôles dans l’Annuaire.',
+        gate_sso_desc: 'Authentifiez une session SSO unique via votre fournisseur d’identité :',
+        auth_signin_title: 'Changer de Compte par Email et Mot de Passe', auth_signin_sub: 'La connexion révoque immédiatement votre session précédente.',
+        auth_reg_title: 'Créer un Nouveau Compte Employé', auth_sso_title: 'Connexion SSO Entreprise en 1 Clic',
+        lbl_email_id: 'Email Professionnel ou ID', lbl_password: 'Mot de passe', lbl_fullname: 'Nom Complet', lbl_work_email: 'Email Professionnel', lbl_pass_min: 'Mot de passe (6+ car.)', lbl_dept: 'Département', lbl_role_title: 'Poste', lbl_office: 'Bureau',
+        ph_email_id: 'nom@atlasdesk.io ou E102', ph_password: 'Entrez votre mot de passe', ph_fullname: 'Votre nom complet', ph_work_email: 'vous@entreprise.com', ph_pass_new: 'Créer un mot de passe sûr', ph_role_title: 'ex., Ingénieur Logiciel',
+        btn_signin_secure: 'Connexion Sécurisée →', btn_signin_submit: 'Accéder à l’Espace →', btn_create_emp: 'Créer Compte Employé →', btn_create_acc: 'Créer Compte & Connexion →',
+        sb_verified_session: 'Session Vérifiée', sb_account: 'Compte',
         ribbon: [
           ['Mes congés', 'Combien de jours de congés me reste-t-il ?', false],
           ['Ordinateur + Wi-Fi', 'Quel ordinateur m’est attribué et comment réparer le Wi-Fi ?', false],
@@ -2143,6 +2188,15 @@
         st_input: 'Eingangs-Schild', st_route: 'Router', st_exec: 'Docs / DB', st_out: 'PII-Prüfung',
         rail_shield_title: '● Sicherheitsschild aktiv', rail_zero_pii: 'Zero-PII-Modus', rail_shield_sub: 'Jede Text-, Screenshot- und Sprachanfrage durchläuft Bedrohungsfilter und automatische PII-Schwärzung.', rail_summary_title: 'Live-Zusammenfassung',
         auth_heading: 'Identitäts- & Zugangsportal', auth_sub: 'Melden Sie sich mit Ihrer Firmen-E-Mail an, erstellen Sie ein Konto oder nutzen Sie SSO.', auth_tab_signin: 'Anmelden', auth_tab_register: 'Konto erstellen', auth_tab_sso: 'Enterprise SSO', btn_signout: 'Abmelden',
+        gate_badge: '● Einzelsitzungs-Schutz', gate_signin_desc: 'Melden Sie sich mit Ihrer Firmen-E-Mail an. Sie bleiben dauerhaft angemeldet, bis Sie sich abmelden.',
+        gate_sandbox_summary: 'Sandbox-Testzugangsdaten', gate_reg_desc: 'Neue Konten erhalten die Standardrolle Mitarbeiter. HR-Admins können Rollen im Mitarbeiterverzeichnis anpassen.',
+        gate_sso_desc: 'Authentifizieren Sie eine einzelne SSO-Sitzung über Ihren Identitätsanbieter:',
+        auth_signin_title: 'Konto per E-Mail & Passwort wechseln', auth_signin_sub: 'Durch die Anmeldung wird Ihre vorherige Sitzung sofort widerrufen.',
+        auth_reg_title: 'Neues Mitarbeiterkonto erstellen', auth_sso_title: '1-Klick Enterprise SSO Anmeldung',
+        lbl_email_id: 'Firmen-E-Mail oder ID', lbl_password: 'Passwort', lbl_fullname: 'Vollständiger Name', lbl_work_email: 'Firmen-E-Mail', lbl_pass_min: 'Passwort (min. 6 Zeichen)', lbl_dept: 'Abteilung', lbl_role_title: 'Jobtitel', lbl_office: 'Standort',
+        ph_email_id: 'name@atlasdesk.io oder E102', ph_password: 'Passwort eingeben', ph_fullname: 'Ihr vollständiger Name', ph_work_email: 'sie@firma.de', ph_pass_new: 'Sicheres Passwort wählen', ph_role_title: 'z.B. Software Engineer',
+        btn_signin_secure: 'Sicher anmelden →', btn_signin_submit: 'Im Arbeitsbereich anmelden →', btn_create_emp: 'Mitarbeiterkonto erstellen →', btn_create_acc: 'Konto erstellen & anmelden →',
+        sb_verified_session: 'Verifizierte Sitzung', sb_account: 'Konto',
         ribbon: [
           ['Meine Urlaubstage', 'Wie viele Urlaubstage habe ich noch übrig?', false],
           ['Laptop + WLAN', 'Welcher Laptop ist mir zugewiesen und wie behebe ich WLAN-Probleme?', false],
@@ -3660,23 +3714,39 @@
       setLanguage(activeLang);
       initOps3D();
       if (authSession && authSession.token) {
-        try {
-          const r = await fetch('/api/auth/me', { headers: authHeaders() });
-          if (r.ok) {
-            const data = await r.json();
-            authSession.user = data.user;
-            activeEmpId = data.user.employee_id;
-            closeAuthGate();
-            await refreshWorkspace();
-            await loadPersistedChatHistory();
-            setLanguage(activeLang);
-            return;
-          }
-        } catch (e) {}
+        for (let attempt = 0; attempt < 2; attempt++) {
+          try {
+            const r = await fetch('/api/auth/me', { headers: authHeaders() });
+            if (r.ok) {
+              const data = await r.json();
+              authSession.user = data.user;
+              localStorage.setItem('atlas_auth_session', JSON.stringify(authSession));
+              activeEmpId = data.user.employee_id;
+              closeAuthGate();
+              await refreshWorkspace();
+              await loadPersistedChatHistory();
+              setLanguage(activeLang);
+              return;
+            }
+            if (r.status === 401) {
+              // Explicitly revoked / logged out -> show Login Gate
+              authSession = null;
+              localStorage.removeItem('atlas_auth_session');
+              openAuthGate();
+              return;
+            }
+          } catch (e) {}
+          await new Promise(res => setTimeout(res, 700));
+        }
+        // Transient network error: keep user logged in instead of forcing re-login
+        if (authSession && authSession.user) {
+          activeEmpId = authSession.user.employee_id;
+          closeAuthGate();
+          await refreshWorkspace();
+          return;
+        }
       }
-      // No valid active session -> enforce mandatory Login Gate
-      authSession = null;
-      localStorage.removeItem('atlas_auth_session');
+      // No active session -> enforce Login Gate
       openAuthGate();
     }
 
