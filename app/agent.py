@@ -11,9 +11,11 @@ from app.config import Settings, get_settings
 from app.guardrails import FOLLOWUP_KEYWORDS, GREETING_PATTERN, check_input_guardrails, redact_pii
 from app.llm import _build_user_prompt, _resolve_provider, stream_gemini_tokens, synthesize_answer
 from app.mcp_client import call_mcp_tool
+from app.notifications import dispatch_notification
 from app.rag import PolicyChunk, PolicyVectorStore
 from mcp_server.server import (
     check_rbac_access,
+    create_pending_mcp_action,
     get_employee_brief,
     get_tool_policy,
     list_custom_kb_docs,
@@ -179,7 +181,7 @@ class HelpdeskAgent:
         builder.add_edge("greeting", "output_guardrail")
         builder.add_conditional_edges(
             "mcp_tool_node",
-            lambda s: "output_guardrail" if s.get("blocked") else ("rag_retriever" if s.get("route") == "hybrid" else "synthesizer"),
+            lambda s: "output_guardrail" if (s.get("blocked") or s.get("route") == "hitl:pending_approval") else ("rag_retriever" if s.get("route") == "hybrid" else "synthesizer"),
             {"output_guardrail": "output_guardrail", "rag_retriever": "rag_retriever", "synthesizer": "synthesizer"},
         )
         builder.add_edge("rag_retriever", "synthesizer")
@@ -329,8 +331,37 @@ class HelpdeskAgent:
                 "llm_provider": "guardrail",
             }
 
+        def _policy_hitl_pause(tname: str, args: dict[str, Any], summary: str) -> AgentState:
+            queued = create_pending_mcp_action(emp_id, tname, args, summary)
+            dispatch_notification(
+                recipient_email="approvals@atlasdesk.io",
+                subject=f"[HITL Approval Required] {tname} ({queued['action_id']}) for {queued['employee_name']}",
+                body_text=f"Paused by Zero-Trust MCP Governance (ASK_APPROVAL): {summary}",
+                channel="email",
+            )
+            msg = (
+                f"**Paused for Human-in-the-Loop Approval (`{queued['action_id']}`)**\n\n"
+                f"Per Zero-Trust MCP Governance (`{tname}` = **ASK_APPROVAL**), this action has been queued for **{queued['approver']}** instead of executing automatically:\n"
+                f"- **Summary:** {queued['summary']}\n"
+                f"- **Next Step:** A Manager or Admin can review and click **Approve & Execute** in **Security & Audit → Pending AI Approvals**."
+            )
+            return {
+                "blocked": False,
+                "guardrail_category": "hitl_pending",
+                "guardrail_reason": f"Paused by ASK_APPROVAL policy for {tname} ({queued['action_id']}).",
+                "triggered_rules": [f"hitl_queued:{tname}"],
+                "route": "hitl:pending_approval",
+                "draft_answer": msg,
+                "mcp_calls": [{"tool": tname, "arguments": args, "result": queued}],
+                "llm_provider": "hitl-governance",
+            }
+
+        actor_brief = get_employee_brief(actor_id) if actor_id else None
+        actor_is_privileged = bool(actor_brief and actor_brief.get("access_role") in {"Manager", "HR Admin", "IT Admin"})
+
         if _APPLY_LEAVE_RE.search(q):
-            if get_tool_policy("apply_leave") == "DENY":
+            pol = get_tool_policy("apply_leave")
+            if pol == "DENY":
                 return _policy_denied("apply_leave")
             ltype = "Sick" if re.search(r"\bsick\b", q, re.I) else ("Casual" if re.search(r"\bcasual\b", q, re.I) else "Annual")
             dm = re.search(r"\b(\d{1,2})\s*days?\b", q, re.I)
@@ -341,10 +372,13 @@ class HelpdeskAgent:
             if len(reason) < 4 or reason.lower() == q.lower():
                 reason = f"{ltype} leave requested via Atlas Assistant"
             args = {"employee_id": emp_id, "leave_type": ltype, "days": days, "start_date": start_date, "reason": reason[:200], "actor_id": actor_id}
+            if pol == "ASK_APPROVAL" and actor_id and not actor_is_privileged:
+                return _policy_hitl_pause("apply_leave", args, f"Apply {days}d {ltype} leave starting {start_date} — {reason[:120]}")
             res = await call_mcp_tool("apply_leave", args, use_stdio=use_stdio)
             calls.append({"tool": "apply_leave", "arguments": args, "result": res})
         elif _CREATE_TICKET_RE.search(q):
-            if get_tool_policy("create_ticket") == "DENY":
+            pol = get_tool_policy("create_ticket")
+            if pol == "DENY":
                 return _policy_denied("create_ticket")
             cat = "HR" if re.search(r"\b(hr|leave|payroll|reimburse|salary|benefits?)\b", q, re.I) and not re.search(r"\b(vpn|wifi|wi-fi|laptop|password|mfa|it|macbook|software|docker)\b", q, re.I) else "IT"
             prio = "Medium"
@@ -356,14 +390,19 @@ class HelpdeskAgent:
                 prio = "Low"
             summary = re.sub(r"^.*?\bticket\b(?:\s+for\s+E\d{3})?[\s:\-]*", "", q, flags=re.I).strip() or q
             args = {"employee_id": emp_id, "category": cat, "summary": summary, "priority": prio, "actor_id": actor_id}
+            if pol == "ASK_APPROVAL" and actor_id and not actor_is_privileged:
+                return _policy_hitl_pause("create_ticket", args, f"Open {prio} {cat} ticket: {summary[:120]}")
             res = await call_mcp_tool("create_ticket", args, use_stdio=use_stdio)
             calls.append({"tool": "create_ticket", "arguments": args, "result": res})
         elif _SOFTWARE_REQ_RE.search(q):
-            if get_tool_policy("request_software_access") == "DENY":
+            pol = get_tool_policy("request_software_access")
+            if pol == "DENY":
                 return _policy_denied("request_software_access")
             sw_match = re.search(r"\b(Docker\s*Desktop|Docker|GitHub\s*Copilot|Copilot|Figma|AWS\s*Read-Only|AWS|JetBrains|Slack|Notion|Jira)\b", q, re.I)
             sw_name = sw_match.group(1) if sw_match else "Corporate Software License"
             args = {"employee_id": emp_id, "software_name": sw_name, "justification": q[:200], "actor_id": actor_id}
+            if pol == "ASK_APPROVAL" and actor_id and not actor_is_privileged:
+                return _policy_hitl_pause("request_software_access", args, f"Provision {sw_name} license for {emp_id}")
             res = await call_mcp_tool("request_software_access", args, use_stdio=use_stdio)
             calls.append({"tool": "request_software_access", "arguments": args, "result": res})
         else:
@@ -461,10 +500,17 @@ class HelpdeskAgent:
                 "llm_override": llm_override,
             }
         )
+        ans_text = final.get("answer", "")
+        ctx_chars = sum(len(c.get("content", "")) for c in (final.get("retrieved_chunks") or []))
+        prompt_tokens = max(12, (len(query) + ctx_chars) // 4)
+        completion_tokens = max(8, len(ans_text) // 4)
+        # Gemini Flash Lite blended rate (~₹0.000018/in-tok + ₹0.00007/out-tok); 0 for local/guardrail
+        is_cloud = str(final.get("llm_provider", "")).startswith(("gemini:", "groq:", "openai:", "anthropic:"))
+        cost_inr = round((prompt_tokens * 0.000018 + completion_tokens * 0.00007), 4) if is_cloud else 0.0
         return {
             "query": query,
             "channel": channel,
-            "answer": final.get("answer", ""),
+            "answer": ans_text,
             "spoken_text": final.get("spoken_text", ""),
             "blocked": bool(final.get("blocked", False)),
             "guardrails": {
@@ -487,6 +533,12 @@ class HelpdeskAgent:
             "mcp_calls": final.get("mcp_calls") or [],
             "llm_provider": final.get("llm_provider", "grounded-local"),
             "suggested_actions": final.get("suggested_actions") or [],
+            "usage": {
+                "prompt_tokens": prompt_tokens,
+                "completion_tokens": completion_tokens,
+                "cost_inr": cost_inr,
+                "cache_hit": bool(self.rag.last_cache_hit),
+            },
         }
 
     async def prepare_context(
@@ -521,7 +573,7 @@ class HelpdeskAgent:
             return state
         if state.get("route") in {"mcp_only", "hybrid"}:
             state.update(await self._node_mcp_tools(state))
-            if state.get("blocked"):
+            if state.get("blocked") or state.get("route") == "hitl:pending_approval":
                 state.update(self._node_output_guardrail(state))
                 return state
         if state.get("route") in {"policy_rag", "hybrid"}:

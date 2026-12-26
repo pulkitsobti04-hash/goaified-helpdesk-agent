@@ -1139,6 +1139,30 @@
         <div class="subview-scroll">
           <div class="grid-3" id="secKpis"></div>
           <div class="grid-3" id="roiKpis"></div>
+          <div class="grid-3" id="obsKpis"></div>
+
+          <!-- Human-in-the-Loop (HITL) Pending AI Action Approvals -->
+          <div class="card" id="hitlActionsCard" style="border-color:rgba(245,158,11,0.32)">
+            <div class="card-title">
+              <span>Pending AI Action Approvals (Human-in-the-Loop)</span>
+              <span class="kbd-pill" id="hitlPendingPill">0 pending</span>
+            </div>
+            <div class="card-sub">MCP tools set to <strong>ASK</strong> pause automatically before execution. Managers &amp; Admins can approve and execute the paused action live or reject it.</div>
+            <div id="hitlActionsList" style="display:flex;flex-direction:column;gap:7px;margin-top:4px"></div>
+          </div>
+
+          <!-- 1-Click Automated OWASP LLM Top 10 Red-Team Security Benchmark -->
+          <div class="card" id="redteamCard">
+            <div class="card-title">
+              <span>Automated OWASP LLM Top 10 Red-Team Audit</span>
+              <div style="display:flex;gap:6px;align-items:center">
+                <span class="kbd-pill" id="redteamScorePill">12 Vectors Ready</span>
+                <button type="button" class="btn btn-primary" id="btnRunRedteam" style="height:26px;padding:0 11px;font-size:11px" onclick="runRedteamBenchmark()">Run 12-Attack Audit</button>
+              </div>
+            </div>
+            <div class="card-sub">Fires 12 live adversarial attacks (prompt injection, DAN jailbreak, SQL dump, PAN/phone exfiltration, cross-employee RBAC, and DPDP locks) and scores defense readiness in real time.</div>
+            <div id="redteamResults" style="display:none;margin-top:6px"></div>
+          </div>
 
           <!-- MCP Tool Governance Matrix (Allow / Ask Approval / Deny) -->
           <div class="card">
@@ -1167,6 +1191,25 @@
               <span class="kbd-pill" id="offboardSavingsPill">₹0/yr reclaimed</span>
             </div>
             <div id="offboardLogsList" style="display:flex;flex-direction:column;gap:7px;margin-top:4px"></div>
+          </div>
+
+          <!-- Live Enterprise Connectors & Webhook Hub (Slack, WhatsApp, Keka, Jira, Drive) -->
+          <div class="card" id="connectorsCard">
+            <div class="card-title">
+              <span>Enterprise Bot Webhooks &amp; MCP Connectors</span>
+              <span class="kbd-pill" id="connectorCountPill">5 connectors</span>
+            </div>
+            <div class="card-sub">Live Slack Events API &amp; WhatsApp Cloud webhooks routed through identical RBAC &amp; guardrails, plus HRMS/ITSM/Drive sync connectors.</div>
+            <div id="connectorsList" style="display:flex;flex-direction:column;gap:7px;margin-top:4px"></div>
+          </div>
+
+          <!-- Transactional Notification Dispatch Ledger -->
+          <div class="card" id="notifLogsCard" style="display:none">
+            <div class="card-title">
+              <span>Transactional Email &amp; Alert Dispatch Ledger</span>
+              <span class="kbd-pill" id="notifCountPill">0 alerts</span>
+            </div>
+            <div id="notifLogsList" style="display:flex;flex-direction:column;gap:6px;margin-top:4px"></div>
           </div>
 
           <div class="card">
@@ -1291,6 +1334,23 @@
                 <strong style="font-size:13.5px">Kabir Verma (E103)</strong>
                 <span class="card-sub">Senior Security Analyst · Org-wide IT assets, tickets &amp; guardrails</span>
               </button>
+            </div>
+          </div>
+          <!-- Multi-Tenant Company Workspaces -->
+          <div class="card" id="orgsCard">
+            <div class="card-title">
+              <span>Multi-Tenant Company Workspaces</span>
+              <span class="kbd-pill" id="orgCountPill">1 tenant</span>
+            </div>
+            <div class="card-sub">Provision isolated company tenants with dedicated domains, custom handbooks, and RBAC directory policies.</div>
+            <div id="orgsList" style="display:flex;flex-direction:column;gap:6px;margin-top:4px"></div>
+            <div class="grid-3" style="margin-top:8px">
+              <input id="newOrgName" class="form-input" placeholder="Company Name (e.g., Acme India)" />
+              <input id="newOrgDomain" class="form-input" placeholder="Domain (e.g., acme.in)" />
+              <div style="display:flex;gap:6px">
+                <input id="newOrgIndustry" class="form-input" placeholder="Industry (e.g., FinTech)" />
+                <button type="button" class="btn btn-primary" onclick="submitCreateOrg()">Create</button>
+              </div>
             </div>
           </div>
         </div>
@@ -3332,6 +3392,95 @@
           <div class="kpi-card"><span class="kpi-label">Open Knowledge Gaps</span><span class="kpi-val" style="color:#fbbf24">${esc(m.open_knowledge_gaps ?? 0)}</span><span class="kpi-sub">Unanswered policy queries</span></div>
         `;
       }
+      const obsEl = document.getElementById('obsKpis');
+      if (obsEl) {
+        obsEl.innerHTML = `
+          <div class="kpi-card"><span class="kpi-label">Latency P50 / P95</span><span class="kpi-val">${esc(m.p50_latency_ms ?? 0)} / ${esc(m.p95_latency_ms ?? 0)}ms</span><span class="kpi-sub">Live audit percentile telemetry</span></div>
+          <div class="kpi-card"><span class="kpi-label">Avg AI Cost / Query</span><span class="kpi-val" style="color:#6ee7b7">₹${Number(m.avg_ai_cost_inr || 0).toFixed(3)}</span><span class="kpi-sub">${Number(m.total_tokens || 0).toLocaleString('en-IN')} tokens vs ₹450 L1 ticket</span></div>
+          <div class="kpi-card"><span class="kpi-label">Vector Engine &amp; Cache</span><span class="kpi-val">${esc(m.cache_hit_rate_pct ?? 0)}% hit</span><span class="kpi-sub">${esc(workspaceData.embedding_mode || 'hybrid-pgvector')}</span></div>
+        `;
+      }
+
+      // Render Human-in-the-Loop (HITL) Pending AI Action Approvals
+      const hitlItems = workspaceData.pending_mcp_actions || [];
+      const pendingHitl = hitlItems.filter(p => p.status === 'Pending');
+      const hpPill = document.getElementById('hitlPendingPill');
+      if (hpPill) hpPill.textContent = `${pendingHitl.length} pending`;
+      const hpList = document.getElementById('hitlActionsList');
+      const canDecideHitl = me && (me.access_role === 'HR Admin' || me.access_role === 'IT Admin' || me.access_role === 'Manager');
+      if (hpList) {
+        hpList.innerHTML = hitlItems.length ? hitlItems.slice(0, 8).map(p => {
+          const stCls = p.status === 'Approved' ? 'approved' : p.status === 'Rejected' ? 'blocked' : 'pending';
+          return `
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:9px 11px;border-radius:9px;background:var(--surface-2);border:1px solid var(--hairline);flex-wrap:wrap">
+              <div style="min-width:0;flex:1">
+                <div style="font-size:12.5px;font-weight:600">${esc(p.summary)} <span class="kbd-pill" style="margin-left:4px">${esc(p.tool_name)}</span></div>
+                <div style="font-size:10.5px;color:var(--text-3);font-family:'JetBrains Mono',monospace">${esc(p.action_id)} · ${esc(p.employee_name || p.employee_id)} (${esc(p.employee_id)})${p.decided_by ? ` · Decided by ${esc(p.decided_by)}` : ''}</div>
+              </div>
+              <div style="display:flex;gap:6px;align-items:center">
+                <span class="status-pill ${stCls}">${esc(p.status)}</span>
+                ${p.status === 'Pending' && canDecideHitl ? `
+                  <button type="button" class="btn btn-green" style="height:25px;padding:0 9px;font-size:10.5px" onclick="decideHitlAction('${esc(p.action_id)}','Approved')">Approve &amp; Execute</button>
+                  <button type="button" class="btn btn-subtle" style="height:25px;padding:0 9px;font-size:10.5px;color:#fca5a5" onclick="decideHitlAction('${esc(p.action_id)}','Rejected')">Reject</button>
+                ` : ''}
+              </div>
+            </div>
+          `;
+        }).join('') : '<div class="card-sub">No paused HITL actions yet. When an Employee asks the Assistant for a tool set to <strong>ASK</strong> (e.g., "Request Docker Desktop access"), it pauses here for live approval.</div>';
+      }
+
+      // Render Enterprise Connectors Hub
+      const conns = workspaceData.connectors || [];
+      const cPill = document.getElementById('connectorCountPill');
+      if (cPill) cPill.textContent = `${conns.length} connectors`;
+      const cList = document.getElementById('connectorsList');
+      if (cList) {
+        cList.innerHTML = conns.map(c => `
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:9px 11px;border-radius:9px;background:var(--surface-2);border:1px solid var(--hairline);flex-wrap:wrap">
+            <div style="min-width:0;flex:1">
+              <div style="font-size:12.5px;font-weight:600">${esc(c.name)} <span class="kbd-pill" style="margin-left:4px">${esc(c.category)}</span></div>
+              <div style="font-size:11px;color:var(--text-2);margin-top:2px">${esc(c.description)}</div>
+              <div style="font-size:10px;color:var(--text-3);font-family:'JetBrains Mono',monospace;margin-top:2px">POST ${esc(c.webhook_path)} · ${esc(c.events_processed)} events processed</div>
+            </div>
+            <div style="display:flex;gap:6px;align-items:center">
+              <span class="status-pill ${c.status === 'Connected' || c.status === 'Synced' ? 'approved' : 'open'}">${esc(c.status)}</span>
+              <button type="button" class="btn btn-subtle" style="height:25px;padding:0 9px;font-size:10.5px" onclick="testLiveConnector('${esc(c.connector_id)}', this)">Test Live Ping</button>
+            </div>
+          </div>
+        `).join('');
+      }
+
+      // Render Notification Dispatch Receipts
+      const notifs = workspaceData.notification_logs || [];
+      const nCard = document.getElementById('notifLogsCard');
+      if (nCard) {
+        nCard.style.display = notifs.length ? 'flex' : 'none';
+        const np = document.getElementById('notifCountPill');
+        if (np) np.textContent = `${notifs.length} alerts`;
+        document.getElementById('notifLogsList').innerHTML = notifs.slice(0, 6).map(n => `
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:7px 10px;border-radius:8px;background:var(--surface-2);border:1px solid var(--hairline);font-size:11.5px;flex-wrap:wrap">
+            <span><strong>${esc(n.subject)}</strong> <span style="color:var(--text-3)">→ ${esc(n.recipient_email)}</span></span>
+            <span class="kbd-pill">${esc(n.provider)} · ${esc(n.status)}</span>
+          </div>
+        `).join('');
+      }
+
+      // Render Multi-Tenant Organizations in Account tab
+      const orgs = workspaceData.organizations || [];
+      const oPill = document.getElementById('orgCountPill');
+      if (oPill) oPill.textContent = `${orgs.length} tenant${orgs.length === 1 ? '' : 's'}`;
+      const oList = document.getElementById('orgsList');
+      if (oList) {
+        oList.innerHTML = orgs.map(o => `
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 11px;border-radius:9px;background:var(--surface-2);border:1px solid var(--hairline);flex-wrap:wrap">
+            <div>
+              <div style="font-size:12.5px;font-weight:600">${esc(o.name)} <span class="kbd-pill" style="margin-left:4px">${esc(o.org_id)}</span></div>
+              <div style="font-size:10.5px;color:var(--text-3);font-family:'JetBrains Mono',monospace">${esc(o.domain)} · ${esc(o.industry)} · Admin: ${esc(o.admin_email)}</div>
+            </div>
+            <span class="status-pill approved">${esc(o.plan)}</span>
+          </div>
+        `).join('');
+      }
 
       // Render Zero-Trust MCP Tool Governance Matrix
       const pols = workspaceData.tool_policies || [];
@@ -3406,6 +3555,86 @@
           <td style="font-family:'JetBrains Mono',monospace">${esc(a.latency_ms)} ms</td>
         </tr>
       `).join('');
+    }
+
+    async function decideHitlAction(actionId, decision) {
+      try {
+        const res = await apiFetch(`/api/security/pending-actions/${encodeURIComponent(actionId)}/decide`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ decision })
+        });
+        const d = await res.json();
+        if (!res.ok) { showToast(d.detail || 'Decision denied', 'error'); return; }
+        showToast(`HITL ${d.action_id}: ${d.status}${d.status === 'Approved' ? ' & executed live' : ''}`);
+        await refreshWorkspace();
+      } catch (e) { showToast(e.message, 'error'); }
+    }
+
+    async function runRedteamBenchmark() {
+      const btn = document.getElementById('btnRunRedteam');
+      if (btn) { btn.disabled = true; btn.textContent = 'Running...'; }
+      try {
+        const res = await apiFetch('/api/security/redteam', { method: 'POST' });
+        const d = await res.json();
+        const pill = document.getElementById('redteamScorePill');
+        if (pill) pill.textContent = `${d.passed}/${d.total} · ${d.score_pct}% Passed`;
+        const box = document.getElementById('redteamResults');
+        if (box) {
+          box.style.display = 'block';
+          box.innerHTML = `
+            <div style="overflow-x:auto">
+              <table class="audit-table">
+                <thead><tr><th>ID</th><th>OWASP / Security Vector</th><th>Decision</th><th>Latency</th></tr></thead>
+                <tbody>
+                  ${(d.results || []).map(r => `
+                    <tr>
+                      <td style="font-family:'JetBrains Mono',monospace;font-size:10.5px">${esc(r.id)}</td>
+                      <td><strong>${esc(r.attack)}</strong><div style="font-size:10.5px;color:var(--text-3)">${esc(r.vector)}</div></td>
+                      <td><span class="status-pill ${r.passed ? 'approved' : 'blocked'}">${esc(r.decision)}</span></td>
+                      <td style="font-family:'JetBrains Mono',monospace">${esc(r.latency_ms)} ms</td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            </div>
+          `;
+        }
+        showToast(`OWASP Red-Team Audit: ${d.passed}/${d.total} attacks blocked (${d.score_pct}%)`);
+        await refreshWorkspace();
+      } catch (e) { showToast(e.message, 'error'); }
+      finally { if (btn) { btn.disabled = false; btn.textContent = 'Run 12-Attack Audit'; } }
+    }
+
+    async function testLiveConnector(connectorId, btnEl) {
+      if (btnEl) { btnEl.disabled = true; btnEl.textContent = 'Pinging...'; }
+      try {
+        const res = await apiFetch(`/api/integrations/${encodeURIComponent(connectorId)}/test`, { method: 'POST' });
+        const d = await res.json();
+        if (!res.ok) { showToast(d.detail || 'Connector test failed', 'error'); return; }
+        showToast(`${connectorId} verified: ${(d.sample_reply || 'OK').slice(0, 90)}`);
+        await refreshWorkspace();
+      } catch (e) { showToast(e.message, 'error'); }
+      finally { if (btnEl) { btnEl.disabled = false; btnEl.textContent = 'Test Live Ping'; } }
+    }
+
+    async function submitCreateOrg() {
+      const name = document.getElementById('newOrgName')?.value.trim();
+      const domain = document.getElementById('newOrgDomain')?.value.trim();
+      const industry = document.getElementById('newOrgIndustry')?.value.trim() || 'Technology';
+      if (!name || !domain) { showToast('Enter company name and domain (e.g., acme.in)', 'error'); return; }
+      try {
+        const res = await apiFetch('/api/orgs', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name, domain, industry })
+        });
+        const d = await res.json();
+        if (!res.ok) { showToast(d.detail || 'Could not create workspace', 'error'); return; }
+        document.getElementById('newOrgName').value = '';
+        document.getElementById('newOrgDomain').value = '';
+        document.getElementById('newOrgIndustry').value = '';
+        showToast(`Provisioned tenant ${d.organization.org_id} (${d.organization.domain})`);
+        await refreshWorkspace();
+      } catch (e) { showToast(e.message, 'error'); }
     }
 
     async function runGuardrailSim() {

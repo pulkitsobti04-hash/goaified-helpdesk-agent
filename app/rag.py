@@ -4,8 +4,12 @@ from __future__ import annotations
 
 import hashlib
 import io
+import json
 import math
+import os
 import re
+import time
+import urllib.request
 import xml.etree.ElementTree as ET
 import zipfile
 from dataclasses import dataclass
@@ -128,6 +132,28 @@ def _normalize_tokens(text: str) -> list[str]:
         if t not in _STOPWORDS and len(t) > 1:
             out.append(t)
     return out or raw or ["empty"]
+
+
+def _gemini_embed_text(text: str, api_key: str) -> list[float] | None:
+    """Optional real Gemini embedding (text-embedding-004) with fast timeout & zero-crash fallback."""
+    if not api_key or os.getenv("LLM_PROVIDER", "").lower() == "local":
+        return None
+    try:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/text-embedding-004:embedContent?key={api_key}"
+        payload = json.dumps({
+            "model": "models/text-embedding-004",
+            "content": {"parts": [{"text": text[:2000]}]},
+        }).encode("utf-8")
+        req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
+        with urllib.request.urlopen(req, timeout=4.5) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        vals = (data.get("embedding") or {}).get("values")
+        if isinstance(vals, list) and len(vals) >= 64:
+            norm = math.sqrt(sum(float(v) * float(v) for v in vals)) or 1.0
+            return [float(v) / norm for v in vals]
+    except Exception:
+        return None
+    return None
 
 
 class DeterministicHashEmbedding(EmbeddingFunction[Documents]):
@@ -253,6 +279,12 @@ class PolicyVectorStore:
         self._chunk_tokens: dict[str, set[str]] = {}
         self._doc_chunk_ids: dict[str, list[str]] = {}
         self.raw_docs: dict[str, dict[str, Any]] = {}
+        self._semantic_vectors: dict[str, list[float]] = {}
+        self._query_cache: dict[str, tuple[float, list[PolicyChunk]]] = {}
+        self.cache_hits = 0
+        self.cache_lookups = 0
+        self.last_cache_hit = False
+        self.embedding_mode = "hybrid-gemini-pgvector" if (os.getenv("GEMINI_API_KEY") and os.getenv("LLM_PROVIDER", "").lower() != "local") else "hybrid-deterministic-384"
         self.index_documents()
 
     def _split_markdown_text(self, filename: str, text: str) -> tuple[str, list[dict[str, str]]]:
@@ -358,6 +390,22 @@ class PolicyVectorStore:
             self._chunk_tokens[cid] = {t for t in _normalize_tokens(sec["content"]) if len(t) > 2}
         self.collection.upsert(ids=ids, documents=docs, metadatas=metas)
         self._doc_chunk_ids[fname] = ids
+        self._query_cache.clear()
+        # Persist vector chunks durably into Postgres/SQLite (with real Gemini embeddings when configured)
+        try:
+            from mcp_server.server import save_kb_vector_chunks
+
+            api_key = os.getenv("GEMINI_API_KEY", "").strip()
+            vec_rows = []
+            for cid, sec_txt, meta in zip(ids, docs, metas):
+                gvec = _gemini_embed_text(sec_txt, api_key) if custom else None
+                vec = gvec or self.embedder._embed_one(sec_txt)
+                if gvec:
+                    self._semantic_vectors[cid] = gvec
+                vec_rows.append((cid, fname, meta["section"], sec_txt, vec, "text-embedding-004" if gvec else "deterministic-384"))
+            save_kb_vector_chunks(vec_rows)
+        except Exception:
+            pass
         record = {
             "filename": fname,
             "title": doc_title,
@@ -382,15 +430,31 @@ class PolicyVectorStore:
                 pass
             for cid in cids:
                 self._chunk_tokens.pop(cid, None)
+                self._semantic_vectors.pop(cid, None)
         self.raw_docs.pop(filename, None)
+        self._query_cache.clear()
+        try:
+            from mcp_server.server import delete_kb_vector_chunks
+            delete_kb_vector_chunks(filename)
+        except Exception:
+            pass
         return True
 
     def list_documents(self) -> list[dict[str, Any]]:
         return list(self.raw_docs.values())
 
     def search(self, query: str, top_k: int = 4, min_score: float = 0.27) -> list[PolicyChunk]:
+        self.cache_lookups += 1
+        self.last_cache_hit = False
         if self.collection.count() == 0:
             return []
+        cache_key = f"{query.strip().lower()}|{top_k}|{min_score:.2f}"
+        cached = self._query_cache.get(cache_key)
+        if cached and (time.time() - cached[0]) < 180.0:
+            self.cache_hits += 1
+            self.last_cache_hit = True
+            return list(cached[1])
+
         res = self.collection.query(query_texts=[query], n_results=min(top_k, self.collection.count()))
         ids = res.get("ids", [[]])[0]
         docs = res.get("documents", [[]])[0]
@@ -401,12 +465,20 @@ class PolicyVectorStore:
         generic_meta = {"company", "policy", "policies", "rule", "rules", "office", "employee", "employees", "work"}
         specific_q = q_tokens - generic_meta
 
+        # Optional Gemini dense vector boost when custom semantic vectors exist
+        q_gvec = None
+        if self._semantic_vectors:
+            q_gvec = _gemini_embed_text(query, os.getenv("GEMINI_API_KEY", "").strip())
+
         chunks: list[PolicyChunk] = []
         for cid, doc, meta, dist in zip(ids, docs, metas, dists):
             cosine_sim = max(0.0, 1.0 - float(dist))
+            if q_gvec and cid in self._semantic_vectors and len(self._semantic_vectors[cid]) == len(q_gvec):
+                g_sim = max(0.0, sum(a * b for a, b in zip(q_gvec, self._semantic_vectors[cid])))
+                cosine_sim = max(cosine_sim, g_sim)
             c_tokens = self._chunk_tokens.get(cid, set())
             # Prevent false-positive matches when a query has specific nouns/verbs that never appear in the chunk
-            if len(specific_q) >= 2 and not (specific_q & c_tokens):
+            if len(specific_q) >= 2 and not (specific_q & c_tokens) and not (q_gvec and cid in self._semantic_vectors and cosine_sim >= 0.62):
                 continue
             overlap = len(q_tokens & c_tokens) / max(1, len(q_tokens)) if q_tokens else 0.0
             blended = round(0.65 * cosine_sim + 0.35 * overlap, 4)
@@ -421,4 +493,5 @@ class PolicyVectorStore:
                     )
                 )
         chunks.sort(key=lambda c: c.score, reverse=True)
+        self._query_cache[cache_key] = (time.time(), list(chunks))
         return chunks

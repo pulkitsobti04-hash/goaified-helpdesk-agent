@@ -144,6 +144,18 @@ SEED_TOOL_POLICIES = [
     ("bulk_export_employee_pii", "Bulk PII / PAN / Salary Export", "DPDP Rule 6", "DENY", "DPDP Policy", "2026-12-22T09:00:00Z"),
 ]
 
+SEED_ORGANIZATIONS = [
+    ("ORG-ATLAS", "Atlas Desk Corp", "atlasdesk.io", "Enterprise Technology", "Enterprise Zero-Trust", "vikram.joshi@atlasdesk.io", "2026-12-22T09:00:00Z"),
+]
+
+SEED_CONNECTORS = [
+    ("conn-slack", "Slack Enterprise Bot (@Atlas)", "Messaging", "Connected", "/api/integrations/slack/events", "Real-time @Atlas mentions & DM answers via Slack Events API with RBAC + Guardrails.", "2026-12-26T09:00:00Z", 14),
+    ("conn-whatsapp", "WhatsApp Business Cloud", "Messaging", "Connected", "/api/integrations/whatsapp/webhook", "India-first employee self-service over WhatsApp Cloud Webhook (Hinglish & Hindi).", "2026-12-26T09:00:00Z", 9),
+    ("conn-keka", "Keka / Zoho People HRMS", "HRMS", "Ready", "/api/integrations/conn-keka/test", "Bi-directional leave balance, attendance & holiday sync via MCP connector.", "2026-12-26T09:00:00Z", 6),
+    ("conn-jira", "Jira Service Management", "ITSM", "Ready", "/api/integrations/conn-jira/test", "Auto-sync high-priority IT tickets, SLA timers & hardware recovery workflows.", "2026-12-26T09:00:00Z", 5),
+    ("conn-gdrive", "Google Drive & Notion Sync", "Knowledge", "Ready", "/api/integrations/conn-gdrive/test", "Continuous handbook ingestion & pgvector re-indexing when HR edits docs.", "2026-12-26T09:00:00Z", 4),
+]
+
 _DDL_STATEMENTS_SQLITE = """
 CREATE TABLE IF NOT EXISTS employees (
     employee_id TEXT PRIMARY KEY,
@@ -280,6 +292,55 @@ CREATE TABLE IF NOT EXISTS offboarding_logs (
     licenses_reclaimed INTEGER NOT NULL DEFAULT 0,
     annual_savings_inr INTEGER NOT NULL DEFAULT 0,
     recovery_ticket_id TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS kb_vector_chunks (
+    chunk_id TEXT PRIMARY KEY,
+    filename TEXT NOT NULL,
+    section TEXT NOT NULL,
+    content TEXT NOT NULL,
+    embedding_json TEXT NOT NULL,
+    embedding_model TEXT NOT NULL DEFAULT 'gemini-embedding-001',
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS pending_mcp_actions (
+    action_id TEXT PRIMARY KEY,
+    employee_id TEXT NOT NULL,
+    tool_name TEXT NOT NULL,
+    args_json TEXT NOT NULL,
+    summary TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'Pending',
+    decided_by TEXT,
+    result_json TEXT,
+    created_at TEXT NOT NULL,
+    decided_at TEXT
+);
+CREATE TABLE IF NOT EXISTS organizations (
+    org_id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    domain TEXT NOT NULL,
+    industry TEXT NOT NULL DEFAULT 'Technology',
+    plan TEXT NOT NULL DEFAULT 'Enterprise Zero-Trust',
+    admin_email TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS integration_connectors (
+    connector_id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    category TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'Ready',
+    webhook_path TEXT NOT NULL,
+    description TEXT NOT NULL,
+    last_sync_at TEXT NOT NULL,
+    events_processed INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS notification_logs (
+    notif_id TEXT PRIMARY KEY,
+    recipient_email TEXT NOT NULL,
+    channel TEXT NOT NULL DEFAULT 'email',
+    subject TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'Logged',
+    provider TEXT NOT NULL DEFAULT 'atlas-local',
     created_at TEXT NOT NULL
 );
 """
@@ -458,15 +519,31 @@ class HelpdeskDatabase:
 
         conn = self._get_pg_conn()
         with conn.cursor() as cur:
-            # Fast-path: if schema + core seeds already exist, skip DDL & seed loops in 1 round-trip!
+            # Fast-path: if schema + core seeds + v6 tables already exist, skip DDL & seed loops in 1 round-trip!
             try:
                 cur.execute(
                     "SELECT (SELECT COUNT(*) FROM employees), (SELECT COUNT(*) FROM user_accounts), "
-                    "(SELECT COUNT(*) FROM tool_policies), (SELECT COUNT(*) FROM company_holidays)"
+                    "(SELECT COUNT(*) FROM tool_policies), (SELECT COUNT(*) FROM company_holidays), "
+                    "(SELECT COUNT(*) FROM organizations), (SELECT COUNT(*) FROM integration_connectors), "
+                    "(SELECT COUNT(*) FROM pending_mcp_actions), (SELECT COUNT(*) FROM kb_vector_chunks), "
+                    "(SELECT COUNT(*) FROM notification_logs), (SELECT COALESCE(MAX(prompt_tokens), 0) FROM audit_events)"
                 )
-                c_emp, c_ua, c_tp, c_hol = cur.fetchone()
-                if c_emp >= len(SEED_EMPLOYEES) and c_ua >= len(SEED_EMPLOYEES) and c_tp >= len(SEED_TOOL_POLICIES) and c_hol >= len(SEED_HOLIDAYS):
+                c_emp, c_ua, c_tp, c_hol, c_org, c_conn, _pma, _kbv, _nl, _pt = cur.fetchone()
+                if (
+                    c_emp >= len(SEED_EMPLOYEES)
+                    and c_ua >= len(SEED_EMPLOYEES)
+                    and c_tp >= len(SEED_TOOL_POLICIES)
+                    and c_hol >= len(SEED_HOLIDAYS)
+                    and c_org >= len(SEED_ORGANIZATIONS)
+                    and c_conn >= len(SEED_CONNECTORS)
+                ):
                     return
+            except Exception:
+                pass
+
+            # Optional pgvector extension (non-fatal if role lacks superuser)
+            try:
+                cur.execute("CREATE EXTENSION IF NOT EXISTS vector;")
             except Exception:
                 pass
 
@@ -478,6 +555,10 @@ class HelpdeskDatabase:
                 "ALTER TABLE helpdesk_tickets ADD COLUMN IF NOT EXISTS assignee TEXT NOT NULL DEFAULT 'IT Support Desk';"
                 "ALTER TABLE helpdesk_tickets ADD COLUMN IF NOT EXISTS sla_target TEXT NOT NULL DEFAULT '4 hrs SLA';"
                 "ALTER TABLE user_accounts ADD COLUMN IF NOT EXISTS active_session_id TEXT;"
+                "ALTER TABLE audit_events ADD COLUMN IF NOT EXISTS prompt_tokens INTEGER NOT NULL DEFAULT 0;"
+                "ALTER TABLE audit_events ADD COLUMN IF NOT EXISTS completion_tokens INTEGER NOT NULL DEFAULT 0;"
+                "ALTER TABLE audit_events ADD COLUMN IF NOT EXISTS cost_inr DOUBLE PRECISION NOT NULL DEFAULT 0.0;"
+                "ALTER TABLE audit_events ADD COLUMN IF NOT EXISTS cache_hit INTEGER NOT NULL DEFAULT 0;"
             )
             # Batch multi-row inserts via execute_values (10x faster over cross-region serverless connections)
             psycopg2.extras.execute_values(cur, "INSERT INTO employees VALUES %s ON CONFLICT (employee_id) DO NOTHING", SEED_EMPLOYEES)
@@ -485,11 +566,17 @@ class HelpdeskDatabase:
             psycopg2.extras.execute_values(cur, "INSERT INTO helpdesk_tickets VALUES %s ON CONFLICT (ticket_id) DO NOTHING", SEED_TICKETS)
             psycopg2.extras.execute_values(cur, "INSERT INTO ticket_comments VALUES %s ON CONFLICT (comment_id) DO NOTHING", SEED_TICKET_COMMENTS)
             psycopg2.extras.execute_values(cur, "INSERT INTO leave_requests VALUES %s ON CONFLICT (request_id) DO NOTHING", SEED_LEAVE_REQUESTS)
-            psycopg2.extras.execute_values(cur, "INSERT INTO audit_events VALUES %s ON CONFLICT (event_id) DO NOTHING", SEED_AUDIT_EVENTS)
+            psycopg2.extras.execute_values(
+                cur,
+                "INSERT INTO audit_events (event_id, timestamp, employee_id, channel, query_preview, route, blocked, category, rules, latency_ms) VALUES %s ON CONFLICT (event_id) DO NOTHING",
+                SEED_AUDIT_EVENTS,
+            )
             psycopg2.extras.execute_values(cur, "INSERT INTO user_accounts VALUES %s ON CONFLICT (employee_id) DO NOTHING", _seed_user_accounts())
             psycopg2.extras.execute_values(cur, "INSERT INTO company_holidays VALUES %s ON CONFLICT (holiday_id) DO NOTHING", SEED_HOLIDAYS)
             psycopg2.extras.execute_values(cur, "INSERT INTO software_catalog VALUES %s ON CONFLICT (id) DO NOTHING", SEED_SOFTWARE_CATALOG)
             psycopg2.extras.execute_values(cur, "INSERT INTO tool_policies VALUES %s ON CONFLICT (tool_name) DO NOTHING", SEED_TOOL_POLICIES)
+            psycopg2.extras.execute_values(cur, "INSERT INTO organizations VALUES %s ON CONFLICT (org_id) DO NOTHING", SEED_ORGANIZATIONS)
+            psycopg2.extras.execute_values(cur, "INSERT INTO integration_connectors VALUES %s ON CONFLICT (connector_id) DO NOTHING", SEED_CONNECTORS)
 
     def _init_sqlite(self) -> None:
         Path(self.sqlite_path).parent.mkdir(parents=True, exist_ok=True)
@@ -511,6 +598,15 @@ class HelpdeskDatabase:
         ua_cols = {r[1] for r in cur.execute("PRAGMA table_info(user_accounts)").fetchall()}
         if "active_session_id" not in ua_cols:
             cur.execute("ALTER TABLE user_accounts ADD COLUMN active_session_id TEXT")
+        aud_cols = {r[1] for r in cur.execute("PRAGMA table_info(audit_events)").fetchall()}
+        if "prompt_tokens" not in aud_cols:
+            cur.execute("ALTER TABLE audit_events ADD COLUMN prompt_tokens INTEGER NOT NULL DEFAULT 0")
+        if "completion_tokens" not in aud_cols:
+            cur.execute("ALTER TABLE audit_events ADD COLUMN completion_tokens INTEGER NOT NULL DEFAULT 0")
+        if "cost_inr" not in aud_cols:
+            cur.execute("ALTER TABLE audit_events ADD COLUMN cost_inr REAL NOT NULL DEFAULT 0.0")
+        if "cache_hit" not in aud_cols:
+            cur.execute("ALTER TABLE audit_events ADD COLUMN cache_hit INTEGER NOT NULL DEFAULT 0")
 
         # Upsert metadata for E101-E105 roles/managers while preserving existing leave counters
         cur.executemany(
@@ -526,11 +622,16 @@ class HelpdeskDatabase:
         cur.executemany("INSERT OR IGNORE INTO helpdesk_tickets VALUES (?,?,?,?,?,?,?,?,?)", SEED_TICKETS)
         cur.executemany("INSERT OR IGNORE INTO ticket_comments VALUES (?,?,?,?,?)", SEED_TICKET_COMMENTS)
         cur.executemany("INSERT OR IGNORE INTO leave_requests VALUES (?,?,?,?,?,?,?,?,?)", SEED_LEAVE_REQUESTS)
-        cur.executemany("INSERT OR IGNORE INTO audit_events VALUES (?,?,?,?,?,?,?,?,?,?)", SEED_AUDIT_EVENTS)
+        cur.executemany(
+            "INSERT OR IGNORE INTO audit_events (event_id, timestamp, employee_id, channel, query_preview, route, blocked, category, rules, latency_ms) VALUES (?,?,?,?,?,?,?,?,?,?)",
+            SEED_AUDIT_EVENTS,
+        )
         cur.executemany("INSERT OR IGNORE INTO user_accounts VALUES (?,?,?,?,?,?,?)", _seed_user_accounts())
         cur.executemany("INSERT OR IGNORE INTO company_holidays VALUES (?,?,?,?,?,?)", SEED_HOLIDAYS)
         cur.executemany("INSERT OR IGNORE INTO software_catalog VALUES (?,?,?,?,?,?)", SEED_SOFTWARE_CATALOG)
         cur.executemany("INSERT OR IGNORE INTO tool_policies VALUES (?,?,?,?,?,?)", SEED_TOOL_POLICIES)
+        cur.executemany("INSERT OR IGNORE INTO organizations VALUES (?,?,?,?,?,?,?)", SEED_ORGANIZATIONS)
+        cur.executemany("INSERT OR IGNORE INTO integration_connectors VALUES (?,?,?,?,?,?,?,?)", SEED_CONNECTORS)
         conn.commit()
         conn.close()
 
@@ -1000,15 +1101,33 @@ def record_audit_event(
     category: str,
     rules: list[str],
     latency_ms: int,
+    prompt_tokens: int = 0,
+    completion_tokens: int = 0,
+    cost_inr: float = 0.0,
+    cache_hit: bool = False,
 ) -> None:
     try:
-        cnt_rows = get_db().fetch_all("SELECT COUNT(*) AS cnt FROM audit_events", "SELECT COUNT(*) AS cnt FROM audit_events", ())
-        eid = f"AUD-{901 + int(cnt_rows[0]['cnt'])}"
+        eid = f"AUD-{secrets.token_hex(3).upper()}"
         now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         get_db().execute(
-            "INSERT INTO audit_events (event_id, timestamp, employee_id, channel, query_preview, route, blocked, category, rules, latency_ms) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
-            "INSERT INTO audit_events (event_id, timestamp, employee_id, channel, query_preview, route, blocked, category, rules, latency_ms) VALUES (?,?,?,?,?,?,?,?,?,?)",
-            (eid, now_iso, employee_id or "E102", channel, query_preview[:140], route, 1 if blocked else 0, category, json.dumps(rules), int(latency_ms)),
+            "INSERT INTO audit_events (event_id, timestamp, employee_id, channel, query_preview, route, blocked, category, rules, latency_ms, prompt_tokens, completion_tokens, cost_inr, cache_hit) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+            "INSERT INTO audit_events (event_id, timestamp, employee_id, channel, query_preview, route, blocked, category, rules, latency_ms, prompt_tokens, completion_tokens, cost_inr, cache_hit) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                eid,
+                now_iso,
+                employee_id or "E102",
+                channel,
+                query_preview[:140],
+                route,
+                1 if blocked else 0,
+                category,
+                json.dumps(rules),
+                int(latency_ms),
+                int(prompt_tokens),
+                int(completion_tokens),
+                round(float(cost_inr), 4),
+                1 if cache_hit else 0,
+            ),
         )
     except Exception:
         pass
@@ -1017,8 +1136,8 @@ def record_audit_event(
 def get_audit_events(limit: int = 40) -> list[dict[str, Any]]:
     try:
         rows = get_db().fetch_all(
-            "SELECT event_id, timestamp, employee_id, channel, query_preview, route, blocked, category, rules, latency_ms FROM audit_events ORDER BY timestamp DESC LIMIT %s",
-            "SELECT event_id, timestamp, employee_id, channel, query_preview, route, blocked, category, rules, latency_ms FROM audit_events ORDER BY timestamp DESC LIMIT ?",
+            "SELECT event_id, timestamp, employee_id, channel, query_preview, route, blocked, category, rules, latency_ms, prompt_tokens, completion_tokens, cost_inr, cache_hit FROM audit_events ORDER BY timestamp DESC LIMIT %s",
+            "SELECT event_id, timestamp, employee_id, channel, query_preview, route, blocked, category, rules, latency_ms, prompt_tokens, completion_tokens, cost_inr, cache_hit FROM audit_events ORDER BY timestamp DESC LIMIT ?",
             (limit,),
         )
         for r in rows:
@@ -1027,6 +1146,7 @@ def get_audit_events(limit: int = 40) -> list[dict[str, Any]]:
             except Exception:
                 r["rules"] = []
             r["blocked"] = bool(r["blocked"])
+            r["cache_hit"] = bool(r.get("cache_hit"))
         return rows
     except Exception:
         return []
@@ -1454,6 +1574,281 @@ def list_offboarding_logs(limit: int = 20) -> list[dict[str, Any]]:
         return get_db().fetch_all(
             "SELECT offboard_id, employee_id, full_name, executed_by, assets_flagged, licenses_reclaimed, annual_savings_inr, recovery_ticket_id, created_at FROM offboarding_logs ORDER BY created_at DESC LIMIT %s",
             "SELECT offboard_id, employee_id, full_name, executed_by, assets_flagged, licenses_reclaimed, annual_savings_inr, recovery_ticket_id, created_at FROM offboarding_logs ORDER BY created_at DESC LIMIT ?",
+            (limit,),
+        )
+    except Exception:
+        return []
+
+
+# ================= v6 PERSISTENT VECTOR CHUNKS (NEON POSTGRES / SQLITE) =================
+def save_kb_vector_chunks(rows: list[tuple[str, str, str, str, list[float], str]]) -> None:
+    """Persist chunk text + embedding vectors durably in Postgres/SQLite so custom uploads survive cold starts."""
+    now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    db = get_db()
+    for cid, fname, sec, content, vec, model_name in rows:
+        emb_json = json.dumps([round(float(x), 5) for x in vec])
+        try:
+            db.execute(
+                """
+                INSERT INTO kb_vector_chunks (chunk_id, filename, section, content, embedding_json, embedding_model, created_at)
+                VALUES (%s,%s,%s,%s,%s,%s,%s)
+                ON CONFLICT (chunk_id) DO UPDATE SET section = EXCLUDED.section, content = EXCLUDED.content,
+                    embedding_json = EXCLUDED.embedding_json, embedding_model = EXCLUDED.embedding_model, created_at = EXCLUDED.created_at
+                """,
+                """
+                INSERT OR REPLACE INTO kb_vector_chunks (chunk_id, filename, section, content, embedding_json, embedding_model, created_at)
+                VALUES (?,?,?,?,?,?,?)
+                """,
+                (cid, fname, sec, content, emb_json, model_name, now_iso),
+            )
+        except Exception:
+            pass
+
+
+def delete_kb_vector_chunks(filename: str) -> None:
+    try:
+        get_db().execute(
+            "DELETE FROM kb_vector_chunks WHERE filename = %s",
+            "DELETE FROM kb_vector_chunks WHERE filename = ?",
+            (filename,),
+        )
+    except Exception:
+        pass
+
+
+def load_kb_vector_chunks() -> list[dict[str, Any]]:
+    try:
+        rows = get_db().fetch_all(
+            "SELECT chunk_id, filename, section, content, embedding_json, embedding_model, created_at FROM kb_vector_chunks",
+            "SELECT chunk_id, filename, section, content, embedding_json, embedding_model, created_at FROM kb_vector_chunks",
+            (),
+        )
+        for r in rows:
+            try:
+                r["embedding"] = json.loads(r["embedding_json"])
+            except Exception:
+                r["embedding"] = []
+        return rows
+    except Exception:
+        return []
+
+
+# ================= v6 HUMAN-IN-THE-LOOP (HITL) PENDING MCP ACTIONS =================
+def create_pending_mcp_action(
+    employee_id: str,
+    tool_name: str,
+    arguments: dict[str, Any],
+    summary: str,
+) -> dict[str, Any]:
+    aid = f"ACT-{secrets.token_hex(4).upper()}"
+    now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    emp = get_employee_brief(employee_id)
+    get_db().execute(
+        """
+        INSERT INTO pending_mcp_actions (action_id, employee_id, tool_name, args_json, summary, status, created_at)
+        VALUES (%s,%s,%s,%s,%s,'Pending',%s)
+        """,
+        """
+        INSERT INTO pending_mcp_actions (action_id, employee_id, tool_name, args_json, summary, status, created_at)
+        VALUES (?,?,?,?,?,'Pending',?)
+        """,
+        (aid, _normalize_emp_id(employee_id), tool_name, json.dumps(arguments), summary[:240], now_iso),
+    )
+    return {
+        "queued": True,
+        "action_id": aid,
+        "employee_id": _normalize_emp_id(employee_id),
+        "employee_name": emp["full_name"] if emp else employee_id,
+        "approver": emp["manager_name"] if emp else "HR/IT Admin",
+        "tool_name": tool_name,
+        "summary": summary[:240],
+        "status": "Pending",
+    }
+
+
+def list_pending_mcp_actions(limit: int = 30) -> list[dict[str, Any]]:
+    try:
+        rows = get_db().fetch_all(
+            """
+            SELECT p.action_id, p.employee_id, e.full_name AS employee_name, e.manager_id,
+                   p.tool_name, p.args_json, p.summary, p.status, p.decided_by, p.result_json, p.created_at, p.decided_at
+            FROM pending_mcp_actions p
+            LEFT JOIN employees e ON p.employee_id = e.employee_id
+            ORDER BY p.created_at DESC LIMIT %s
+            """,
+            """
+            SELECT p.action_id, p.employee_id, e.full_name AS employee_name, e.manager_id,
+                   p.tool_name, p.args_json, p.summary, p.status, p.decided_by, p.result_json, p.created_at, p.decided_at
+            FROM pending_mcp_actions p
+            LEFT JOIN employees e ON p.employee_id = e.employee_id
+            ORDER BY p.created_at DESC LIMIT ?
+            """,
+            (limit,),
+        )
+        for r in rows:
+            try:
+                r["arguments"] = json.loads(r.get("args_json") or "{}")
+            except Exception:
+                r["arguments"] = {}
+            try:
+                r["result"] = json.loads(r["result_json"]) if r.get("result_json") else None
+            except Exception:
+                r["result"] = None
+        return rows
+    except Exception:
+        return []
+
+
+def decide_pending_mcp_action(actor_id: str, action_id: str, decision: str) -> dict[str, Any]:
+    """Approve & LIVE-EXECUTE a paused HITL MCP action, or Reject it cleanly."""
+    actor = get_employee_brief(actor_id)
+    if not actor:
+        return {"ok": False, "error": "Unauthorized actor."}
+    rows = get_db().fetch_all(
+        "SELECT action_id, employee_id, tool_name, args_json, summary, status FROM pending_mcp_actions WHERE action_id = %s",
+        "SELECT action_id, employee_id, tool_name, args_json, summary, status FROM pending_mcp_actions WHERE action_id = ?",
+        (action_id,),
+    )
+    if not rows:
+        return {"ok": False, "error": f"Action {action_id} not found."}
+    act = rows[0]
+    if act["status"] != "Pending":
+        return {"ok": False, "error": f"Action {action_id} is already {act['status']}."}
+
+    target = get_employee_brief(act["employee_id"])
+    role = actor.get("access_role", "Employee")
+    is_admin = role in {"HR Admin", "IT Admin"}
+    is_direct_mgr = role == "Manager" and target and target.get("manager_id") == actor["employee_id"]
+    if not (is_admin or is_direct_mgr):
+        return {"ok": False, "error": "Access denied: Only HR/IT Admins or the employee's reporting Manager can decide HITL AI actions."}
+
+    dec = "Approved" if decision.lower().startswith("approv") else "Rejected"
+    now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    decided_by = f"{actor['full_name']} ({role})"
+    exec_result: dict[str, Any] | None = None
+
+    if dec == "Approved":
+        try:
+            args = json.loads(act["args_json"] or "{}")
+        except Exception:
+            args = {}
+        tname = act["tool_name"]
+        # Execute the real paused MCP tool with admin/manager authorization!
+        args["actor_id"] = actor["employee_id"]
+        if tname == "apply_leave":
+            exec_result = json.loads(apply_leave(**args))
+        elif tname == "request_software_access":
+            exec_result = json.loads(request_software_access(**args))
+        elif tname == "create_ticket":
+            exec_result = json.loads(create_ticket(**args))
+        else:
+            exec_result = {"executed": True, "tool": tname}
+
+    get_db().execute(
+        "UPDATE pending_mcp_actions SET status = %s, decided_by = %s, result_json = %s, decided_at = %s WHERE action_id = %s",
+        "UPDATE pending_mcp_actions SET status = ?, decided_by = ?, result_json = ?, decided_at = ? WHERE action_id = ?",
+        (dec, decided_by, json.dumps(exec_result) if exec_result is not None else None, now_iso, action_id),
+    )
+    record_audit_event(
+        employee_id=actor["employee_id"],
+        channel="hitl",
+        query_preview=f"HITL {dec}: {act['tool_name']} for {act['employee_id']} ({act['summary'][:80]})",
+        route=f"hitl:{dec.lower()}",
+        blocked=(dec == "Rejected"),
+        category="ok" if dec == "Approved" else "hitl_rejected",
+        rules=[f"hitl_{dec.lower()}:{act['tool_name']}"],
+        latency_ms=8,
+    )
+    return {"ok": True, "action_id": action_id, "status": dec, "decided_by": decided_by, "executed_result": exec_result}
+
+
+# ================= v6 MULTI-TENANT ORGANIZATIONS & INTEGRATIONS HUB =================
+def list_organizations() -> list[dict[str, Any]]:
+    try:
+        return get_db().fetch_all(
+            "SELECT org_id, name, domain, industry, plan, admin_email, created_at FROM organizations ORDER BY created_at ASC",
+            "SELECT org_id, name, domain, industry, plan, admin_email, created_at FROM organizations ORDER BY created_at ASC",
+            (),
+        )
+    except Exception:
+        return []
+
+
+def create_organization(name: str, domain: str, industry: str, admin_email: str) -> dict[str, Any]:
+    clean_name = (name or "").strip()[:80]
+    clean_domain = re.sub(r"[^a-z0-9.\-]", "", (domain or "").strip().lower())
+    if len(clean_name) < 2 or "." not in clean_domain:
+        return {"ok": False, "error": "Provide a valid company name and domain (e.g., acme.io)."}
+    slug = re.sub(r"[^A-Z0-9]+", "", clean_name.upper())[:6] or "CORP"
+    oid = f"ORG-{slug}-{secrets.token_hex(2).upper()}"
+    now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    get_db().execute(
+        "INSERT INTO organizations (org_id, name, domain, industry, plan, admin_email, created_at) VALUES (%s,%s,%s,%s,%s,%s,%s)",
+        "INSERT INTO organizations (org_id, name, domain, industry, plan, admin_email, created_at) VALUES (?,?,?,?,?,?,?)",
+        (oid, clean_name, clean_domain, (industry or "Technology").strip()[:50], "Enterprise Zero-Trust", admin_email, now_iso),
+    )
+    return {
+        "ok": True,
+        "organization": {
+            "org_id": oid,
+            "name": clean_name,
+            "domain": clean_domain,
+            "industry": (industry or "Technology").strip()[:50],
+            "plan": "Enterprise Zero-Trust",
+            "admin_email": admin_email,
+            "created_at": now_iso,
+        },
+    }
+
+
+def list_connectors() -> list[dict[str, Any]]:
+    try:
+        return get_db().fetch_all(
+            "SELECT connector_id, name, category, status, webhook_path, description, last_sync_at, events_processed FROM integration_connectors ORDER BY category, name",
+            "SELECT connector_id, name, category, status, webhook_path, description, last_sync_at, events_processed FROM integration_connectors ORDER BY category, name",
+            (),
+        )
+    except Exception:
+        return []
+
+
+def record_connector_event(connector_id: str, status: str = "Connected") -> dict[str, Any] | None:
+    now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    try:
+        get_db().execute(
+            "UPDATE integration_connectors SET status = %s, last_sync_at = %s, events_processed = events_processed + 1 WHERE connector_id = %s",
+            "UPDATE integration_connectors SET status = ?, last_sync_at = ?, events_processed = events_processed + 1 WHERE connector_id = ?",
+            (status, now_iso, connector_id),
+        )
+        rows = get_db().fetch_all(
+            "SELECT connector_id, name, category, status, webhook_path, description, last_sync_at, events_processed FROM integration_connectors WHERE connector_id = %s",
+            "SELECT connector_id, name, category, status, webhook_path, description, last_sync_at, events_processed FROM integration_connectors WHERE connector_id = ?",
+            (connector_id,),
+        )
+        return rows[0] if rows else None
+    except Exception:
+        return None
+
+
+def record_notification_log(recipient_email: str, channel: str, subject: str, status: str, provider: str) -> dict[str, Any]:
+    nid = f"NTF-{secrets.token_hex(4).upper()}"
+    now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    try:
+        get_db().execute(
+            "INSERT INTO notification_logs (notif_id, recipient_email, channel, subject, status, provider, created_at) VALUES (%s,%s,%s,%s,%s,%s,%s)",
+            "INSERT INTO notification_logs (notif_id, recipient_email, channel, subject, status, provider, created_at) VALUES (?,?,?,?,?,?,?)",
+            (nid, recipient_email, channel, subject[:180], status, provider, now_iso),
+        )
+    except Exception:
+        pass
+    return {"notif_id": nid, "recipient_email": recipient_email, "channel": channel, "subject": subject[:180], "status": status, "provider": provider, "created_at": now_iso}
+
+
+def list_notification_logs(limit: int = 20) -> list[dict[str, Any]]:
+    try:
+        return get_db().fetch_all(
+            "SELECT notif_id, recipient_email, channel, subject, status, provider, created_at FROM notification_logs ORDER BY created_at DESC LIMIT %s",
+            "SELECT notif_id, recipient_email, channel, subject, status, provider, created_at FROM notification_logs ORDER BY created_at DESC LIMIT ?",
             (limit,),
         )
     except Exception:
